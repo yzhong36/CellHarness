@@ -35,6 +35,9 @@ async def cell_type_annotation_tool(request: str):
     # 2. Reference-based annotation
     try:
         dataset_count = len(input_query.query.input_path)
+
+        print(f"\nStarting reference-based annotation for {dataset_count} dataset(s)...", flush=True)
+
         referenece_based_result = await Runner.run(
             starting_agent=get_reference_based_agent(),
             input=(f"Annotate all {dataset_count} datasets."
