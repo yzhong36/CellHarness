@@ -21,13 +21,13 @@ async def cell_type_annotation_tool(request: str):
 
     ## 1. Query check
     try:
-        print(request, flush=True)
+        print("\nRequest:", request, flush=True)
         input_query = await collect_query(get_query_validation_agent(), request)
 
         if not input_query.is_valid:
             return "Query validation stopped: the query was not completed."
         
-        print("Query input:", input_query.query, flush=True)
+        print("\nQuery input:", input_query.query, flush=True)
 
     except (MaxTurnsExceeded, APIConnectionError, APITimeoutError) as exc:
         return f"Query validation failed: {type(exc).__name__}"

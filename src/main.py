@@ -16,10 +16,11 @@ from annotation import cell_type_annotation_tool
 
 def get_orchestration_agent():
     return Agent(
-        name="General Agent",
+        name="Cell Type Annotation Agent",
         instructions=(
-            "You are an agent that performs omics-based analysis. "
-            "For cell type annotation, use search commands via 'execute_shell' to find "
+            "You are an agent that performs cell-type annotation for single-cell omics data. "
+            "You will be provided with .h5ad files and a user-supplied biological context. "
+            "Use search commands via 'execute_shell' to find "
             "all requested .h5ad files. Pass every discovered file's full path, the "
             "output location, and any user-supplied biological context to "
             "'cell_type_annotation_tool'. Report its result to the user. "
