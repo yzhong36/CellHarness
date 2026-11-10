@@ -14,7 +14,7 @@ from agents import (
 from openai.types.shared import Reasoning
 import json
 import subprocess
-from configs import API_URL, API_KEY, API_TRACE_KEY, DECISION_MODEL_NAME, DECISION_MODEL_REASONING_LEVEL, ORCHESTRATION_MODEL_NAME, ORCHESTRATION_MODEL_REASONING_LEVEL, CELLTYPIST_IMAGE_NAME, PANHUMANPY_IMAGE_NAME, CONTAINER_RUNTIME
+from configs import API_URL, API_KEY, API_TRACE_KEY, BASE_MODEL_NAME, BASE_MODEL_REASONING_LEVEL, ORCHESTRATION_MODEL_NAME, ORCHESTRATION_MODEL_REASONING_LEVEL, CELLTYPIST_IMAGE_NAME, PANHUMANPY_IMAGE_NAME, CONTAINER_RUNTIME
 import asyncio
 from container import run_container
 import textwrap
@@ -48,9 +48,9 @@ def get_celltypist_input_guardrail_agent():
         If suitable, find the most matching model name that end with '*.pkl'.
         Be scientifically accurate.""",
         output_type=SuitableForCellTypist,
-        model=DECISION_MODEL_NAME,
+        model=BASE_MODEL_NAME,
         model_settings=ModelSettings(
-        reasoning=Reasoning(effort=DECISION_MODEL_REASONING_LEVEL),
+        reasoning=Reasoning(effort=BASE_MODEL_REASONING_LEVEL),
     ),
     )
     return agent
@@ -64,9 +64,9 @@ def get_panhumanpy_input_guardrail_agent():
         However, its applicability is limited for developmental stages, disease-specific cell states, and especially cancer.
         Be scientifically accurate.""",
         output_type=SuitableForPanhumanpy,
-        model=DECISION_MODEL_NAME,
+        model=BASE_MODEL_NAME,
         model_settings=ModelSettings(
-        reasoning=Reasoning(effort=DECISION_MODEL_REASONING_LEVEL),
+        reasoning=Reasoning(effort=BASE_MODEL_REASONING_LEVEL),
     ),
     )
     return agent

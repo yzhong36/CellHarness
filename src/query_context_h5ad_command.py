@@ -26,8 +26,8 @@ from configs import (
     API_KEY,
     API_TRACE_KEY,
     API_URL,
-    DECISION_MODEL_NAME,
-    DECISION_MODEL_REASONING_LEVEL,
+    BASE_MODEL_NAME,
+    BASE_MODEL_REASONING_LEVEL,
 )
 from query_context_types import QueryFormat, QueryValidation
 
@@ -76,8 +76,8 @@ def get_query_validation_agent() -> Agent:
             "earlier information. If no input is supplied, return an empty datasets list."
         ),
         output_type=ExtractedRequest,
-        model=DECISION_MODEL_NAME,
-        model_settings=ModelSettings(reasoning=Reasoning(effort=DECISION_MODEL_REASONING_LEVEL)),
+        model=BASE_MODEL_NAME,
+        model_settings=ModelSettings(reasoning=Reasoning(effort=BASE_MODEL_REASONING_LEVEL)),
     )
 
 
