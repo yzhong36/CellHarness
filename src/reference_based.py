@@ -108,11 +108,11 @@ async def celltypist_tool(wrapper: RunContextWrapper[QueryFormat], index: int) -
         model = models.Model.load(model={model_name!r})
         predictions = celltypist.annotate(adata, model=model, majority_voting=True)
 
-        final_adata = predictions.to_adata()
+        final_adata = predictions.to_adata(insert_conf_by='majority_voting')
 
         if 'X_umap' in final_adata.obsm:
             sc.settings.figdir = '/output/'
-            sc.pl.umap(final_adata, color = ['predicted_labels', 'majority_voting'], ncols = 1,
+            sc.pl.umap(final_adata, color = ['majority_voting', 'conf_score'], ncols = 1,
                        save = '_'{output_name!r}.replace('.h5ad', '.png'), show=False)
         final_adata.write_h5ad({container_output!r})
     """)
@@ -152,11 +152,28 @@ async def panhumanpy_tool(wrapper: RunContextWrapper[QueryFormat], index: int) -
 
         adata = ad.read_h5ad({container_input!r})
         azimuth = ph.AzimuthNN(adata) 
-        embeddings = azimuth.azimuth_embed()
-        obj_annotated = azimuth.pack_adata({container_output!r})
+        azimuth.azimuth_embed()
+        umap = azimuth.azimuth_umap()
+        obj_annotated = azimuth.pack_adata()
+        obj_annotated.obsm['X_umap'] = umap
+        obj_annotated.write_h5ad({container_output!r})
     """)
     output_path = await run_container(
         CONTAINER_RUNTIME, input_path, output_dir, PANHUMANPY_IMAGE_NAME, output_name, code,
+    )
+
+    output_plot_name = f"umap_{input_path.stem}_panhumanpy.png"
+    container_plot_input = f"/output/{output_name}"
+    code_plot = textwrap.dedent(f"""
+        import scanpy as sc
+        sc.settings.figdir = '/output/'
+
+        adata = sc.read_h5ad({container_plot_input!r})
+        sc.pl.umap(adata, color=['final_level_labels', 'final_level_confidence'], ncols=1,
+                   save = '_'{output_name!r}.replace('.h5ad', '.png'), show=False)
+    """)
+    await run_container(
+        CONTAINER_RUNTIME, input_path, output_dir, CELLTYPIST_IMAGE_NAME, output_plot_name, code_plot,
     )
 
     return (
