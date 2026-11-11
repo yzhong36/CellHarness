@@ -2,6 +2,8 @@ API_URL='https://reallms.rescloud.iu.edu/direct/v1'
 API_KEY='***REMOVED***'
 API_TRACE_KEY='***REMOVED***'
 
+MAX_CONCURRENT_REQUESTS=4
+
 BASE_MODEL_NAME='qwen3.8-27b'
 BASE_MODEL_REASONING_LEVEL='high'
 

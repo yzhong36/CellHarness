@@ -10,9 +10,10 @@ from agents import (
 from openai.types.shared import Reasoning
 from configs import API_URL, API_KEY, API_TRACE_KEY
 import asyncio
-from configs import API_URL, API_KEY, API_TRACE_KEY, ORCHESTRATION_MODEL_NAME, ORCHESTRATION_MODEL_REASONING_LEVEL
+from configs import API_URL, API_KEY, API_TRACE_KEY, ORCHESTRATION_MODEL_NAME, ORCHESTRATION_MODEL_REASONING_LEVEL, MAX_CONCURRENT_REQUESTS
 from shell import execute_shell, run_with_approvals, prompt_for_approval
 from annotation import cell_type_annotation_tool
+import httpx
 
 def get_orchestration_agent():
     return Agent(
@@ -31,7 +32,11 @@ def get_orchestration_agent():
 )
 
 async def main():
-    client = AsyncOpenAI(base_url=API_URL, api_key=API_KEY)
+    http_client = httpx.AsyncClient(http2=False,
+                                    limits=httpx.Limits(max_connections=MAX_CONCURRENT_REQUESTS,
+                                                        max_keepalive_connections=MAX_CONCURRENT_REQUESTS,))
+    
+    client = AsyncOpenAI(base_url=API_URL, api_key=API_KEY, http_client=http_client,)
     set_default_openai_client(client=client, use_for_tracing=True)
     set_tracing_disabled(disabled=False)
     set_tracing_export_api_key(API_TRACE_KEY)
