@@ -44,7 +44,7 @@ def get_celltypist_input_guardrail_agent():
         name="Input guardrail check for CellTypist",
         instructions="""Check if the context of user's adata object is suitable to use CellTypist for cell type annotation.
         CellTypist is only suited when user's context matches at least one of pre-trained cellTypist models.
-        Requirements: 1. Same species. 2. Same tissue. 3. Similar non-disease or disease state.
+        Requirements: 1. Same species. 2. Similar tissue. 3. Similar non-disease or disease state.
         If suitable, find the most matching model name that end with '*.pkl'.
         Be scientifically accurate.""",
         output_type=SuitableForCellTypist,
@@ -99,15 +99,22 @@ async def celltypist_tool(wrapper: RunContextWrapper[QueryFormat], index: int) -
     container_input = f"/input/{input_path.name}"
     container_output = f"/output/{output_name}"
     code = textwrap.dedent(f"""
-        import anndata as ad
+        import scanpy as sc
         import celltypist
         from celltypist import models
 
-        adata = ad.read_h5ad({container_input!r})
+        adata = sc.read_h5ad({container_input!r})
         models.download_models(model={model_name!r})
         model = models.Model.load(model={model_name!r})
         predictions = celltypist.annotate(adata, model=model, majority_voting=True)
-        predictions.to_adata().write_h5ad({container_output!r})
+
+        final_adata = predictions.to_adata()
+
+        if 'X_umap' in final_adata.obsm:
+            sc.settings.figdir = '/output/'
+            sc.pl.umap(final_adata, color = ['predicted_labels', 'majority_voting'], ncols = 1,
+                       save = '_'{output_name!r}.replace('.h5ad', '.png'), show=False)
+        final_adata.write_h5ad({container_output!r})
     """)
     output_path = await run_container(
         CONTAINER_RUNTIME, input_path, output_dir, CELLTYPIST_IMAGE_NAME, output_name, code,
