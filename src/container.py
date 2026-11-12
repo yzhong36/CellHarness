@@ -19,7 +19,7 @@ from typing import Any, Protocol
 @dataclass
 class ExecutionOptions:
     python_executable: str = "python"
-    output_limit: int | None = 10_000  # bytes per stream; None means unlimited
+    output_limit: int | None = 10_000  # last bytes kept per stream; None means unlimited
     docker_options: dict[str, Any] = field(default_factory=dict)
     apptainer_args: list[str] = field(default_factory=list)
 
@@ -49,6 +49,13 @@ class ContainerExecutor(Protocol):
 
 def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+def _tail(data: bytes, limit: int | None) -> bytes:
+    """Keep the end of the output, where tracebacks are."""
+    if limit is None:
+        return data
+    return data[len(data) - limit:] if limit else b""
 
 
 class DockerExecutor:
@@ -89,8 +96,8 @@ class DockerExecutor:
             limit = self.options.output_limit
             return ExecutionResult(
                 exit_code=exit_code,
-                stdout=_decode(stdout[:limit]),
-                stderr=_decode(stderr[:limit]),
+                stdout=_decode(_tail(stdout, limit)),
+                stderr=_decode(_tail(stderr, limit)),
                 timed_out=timed_out,
                 output_truncated=limit is not None and (len(stdout) > limit or len(stderr) > limit),
             )
@@ -136,10 +143,11 @@ class ApptainerExecutor:
                         key.fileobj.close()
                         continue
                     output = streams[key.data]
+                    output.extend(chunk)
                     limit = self.options.output_limit
-                    available = None if limit is None else max(0, limit - len(output))
-                    output.extend(chunk[:available])
-                    truncated |= available is not None and len(chunk) > available
+                    if limit is not None and len(output) > limit:
+                        del output[:len(output) - limit]
+                        truncated = True
             if not timed_out:
                 try:
                     remaining = None if deadline is None else max(0, deadline - time.monotonic())
@@ -258,7 +266,7 @@ def input_mount_options(runtime: str, input_path: Path) -> ExecutionOptions:
 
 async def run_container(
     runtime: str, input_path: Path, output_dir: Path, image: str,
-    output_name: str, code: str,
+    output_name: str, code: str, timeout: int | None = None,
 ) -> Path:
     """Execute code and return the resulting host path."""
     output_path = output_dir / output_name
@@ -269,7 +277,7 @@ async def run_container(
         create_executor, runtime, image, input_mount_options(runtime, input_path),
         output_dir=str(output_dir),
     )
-    result = await asyncio.to_thread(executor.execute, code)
+    result = await asyncio.to_thread(executor.execute, code, timeout)
     if result.error or result.timed_out or result.exit_code != 0:
         raise RuntimeError(
             "Container execution failed: "

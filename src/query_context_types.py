@@ -1,16 +1,30 @@
-"""Shared query types used by validation and annotation."""
+"""The validated annotation request passed from intake to the annotation pipeline."""
+
+from pathlib import Path
 
 from pydantic import BaseModel
 
 
-class QueryFormat(BaseModel):
-    input_path: list[str]
-    context: list[str]
-    output_path: list[str]
+class Dataset(BaseModel):
+    input_path: str
+    species: str
+    tissue: str
+    health_state: str
+    notes: str = ""
+    output_dir: str
+
+    @property
+    def name(self) -> str:
+        return Path(self.input_path).name
+
+    @property
+    def stem(self) -> str:
+        return Path(self.input_path).stem
+
+    def context(self) -> str:
+        text = f"species: {self.species}; tissue: {self.tissue}; health or disease state: {self.health_state}"
+        return f"{text}; other details: {self.notes}" if self.notes else text
 
 
-class QueryValidation(BaseModel):
-    query: QueryFormat
-    is_valid: bool
-    missing_information: list[str]
-    clarification_question: str | None = None
+class Query(BaseModel):
+    datasets: list[Dataset]
