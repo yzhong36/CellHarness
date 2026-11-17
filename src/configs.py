@@ -2,6 +2,8 @@
 # API access
 # ----------------------------------------------------------------------------
 API_URL = 'https://reallms.rescloud.iu.edu/direct/v1'
+DECISION_API_URL = 'https://reallms.rescloud.iu.edu/direct/v1/systemone'
+
 API_KEY = '***REMOVED***'
 API_TRACE_KEY = '***REMOVED***'
 
@@ -23,9 +25,8 @@ BASE_MODEL_REASONING_LEVEL = 'high'
 KNOWLEDGE_MODEL_NAME = 'glm-5.3-flash'
 KNOWLEDGE_MODEL_REASONING_LEVEL = 'high'
 
-# Decision model (Clef): returns probabilities for yes/no, choice and score questions
+# Decision model: returns probabilities for yes/no, choice and score questions
 DECISION_MODEL_NAME = 'clef'
-DECISION_API_URL = 'https://reallms.rescloud.iu.edu/direct/v1/systemone'
 
 # ----------------------------------------------------------------------------
 # Intake

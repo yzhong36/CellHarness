@@ -1,6 +1,6 @@
-"""Client for the Clef decision model.
+"""Client for the decision model.
 
-Clef answers questions about a state with probabilities instead of text:
+A decision model answers questions about a state with probabilities instead of text:
   noul   -> probability that the answer is yes
   choice -> probability of each named option
   score  -> probability of each ordered level
@@ -75,7 +75,7 @@ async def _post(client: httpx.AsyncClient, state: str, questions: dict[str, dict
 
 async def _traced_post(client: httpx.AsyncClient, state: str, questions: dict[str, dict]) -> dict[str, dict]:
     """One decision request as a span of the current trace (a no-op when there is no trace)."""
-    with custom_span("Clef decision", data={
+    with custom_span("Decision", data={
         "state": state[-400:],
         "questions": {key: str(question["instructions"])[:400] for key, question in questions.items()},
     }) as span:

@@ -16,7 +16,7 @@ An agentic workflow for cell type annotation of single-cell data. You describe y
 
 - Python with `openai-agents`, `openai`, `httpx`, and `pydantic`.
 - Apptainer, and container images for CellTypist and panhumanpy.
-- An OpenAI-compatible endpoint that serves the generative models and the Clef decision model.
+- An OpenAI-compatible endpoint that serves the generative models and a decision model, one that answers yes/no, choice, and score questions with probabilities.
 
 ## Setup
 
