@@ -24,6 +24,8 @@ BASE_MODEL_REASONING_LEVEL = 'high'
 # Knowledge model: names each cluster from its marker genes
 KNOWLEDGE_MODEL_NAME = 'glm-5.3-flash'
 KNOWLEDGE_MODEL_REASONING_LEVEL = 'high'
+# 0 is the lowest setting: names repeat more often between runs, though not always
+KNOWLEDGE_MODEL_TEMPERATURE = 0
 
 # Decision model: returns probabilities for yes/no, choice and score questions
 DECISION_MODEL_NAME = 'clef'

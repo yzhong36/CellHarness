@@ -33,6 +33,7 @@ from configs import (
     CELLTYPIST_IMAGE_NAME,
     KNOWLEDGE_MODEL_NAME,
     KNOWLEDGE_MODEL_REASONING_LEVEL,
+    KNOWLEDGE_MODEL_TEMPERATURE,
     MARKER_ANNOTATION_ATTEMPTS,
     MARKER_MAX_PVAL,
     MARKER_MERGE_MIN_PROBABILITY,
@@ -168,7 +169,10 @@ def _annotator() -> Agent:
         ),
         output_type=ClusterNames,
         model=KNOWLEDGE_MODEL_NAME,
-        model_settings=ModelSettings(reasoning=Reasoning(effort=KNOWLEDGE_MODEL_REASONING_LEVEL)),
+        model_settings=ModelSettings(
+            reasoning=Reasoning(effort=KNOWLEDGE_MODEL_REASONING_LEVEL),
+            temperature=KNOWLEDGE_MODEL_TEMPERATURE,
+        ),
     )
 
 
