@@ -1,3 +1,5 @@
+import os
+
 # ----------------------------------------------------------------------------
 # API access
 # ----------------------------------------------------------------------------
@@ -79,6 +81,7 @@ CONTAINER_RUNTIME = 'apptainer'
 CELLTYPIST_IMAGE_NAME = '/N/project/SpatialML/LLM/agentic_workflow/CellHarness/docker_repo/CellTypist/reference_mapping_tools_single_cells_celltypist-latest.sif'
 PANHUMANPY_IMAGE_NAME = '/N/project/SpatialML/LLM/agentic_workflow/CellHarness/docker_repo/panhumanpy/reference_mapping_tools_single_cells_panhumanpy-latest.sif'
 
-# Containers running at once, and the time limit for each run
-MAX_CONCURRENT_CONTAINERS = 10
+# Containers running at once: one per CPU this process may use, at most 16 (more than the
+# CPUs only splits them, and far more makes API calls time out). Then the time limit for each run.
+MAX_CONCURRENT_CONTAINERS = min(getattr(os, 'process_cpu_count', os.cpu_count)() or 1, 16)
 CONTAINER_TIMEOUT_SECONDS = 7200
