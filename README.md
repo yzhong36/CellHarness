@@ -54,6 +54,10 @@ python tests/live_checks.py
 
 These checks call the live endpoint.
 
+## Acknowledgement
+
+This project is sponsored by the Indiana University [Advanced Cyberinfrastructure (ACI) Student Fellows Program](https://ci.iu.edu/ci/aci/aci-student-fellows/index.php), of which the author is a fellow. We thank Research & Academic Technologies, part of University Information Technology Services (UITS) at Indiana University, for their support.
+
 ## License
 
 MIT
