@@ -7,11 +7,12 @@ that the user confirms before anything runs. Nothing here inspects the
 annotation results: each run is reported with the reason it was chosen and
 its caveats.
 
-To add a tool: write its description, a function that proposes candidates,
-and a function that runs it, then add it to TOOLS.
+To add a reference tool: write its description, a function that proposes
+candidates, and a function that runs it, then add it to REFERENCE_TOOLS.
 """
 
 import asyncio
+import contextlib
 import json
 import subprocess
 import time
@@ -20,8 +21,6 @@ from pathlib import Path
 from typing import Awaitable, Callable, Literal
 
 from agents import Agent, ModelSettings, Runner, custom_span
-from agents.exceptions import AgentsException
-from openai import APIError
 from openai.types.shared import Reasoning
 from pydantic import BaseModel
 
@@ -76,8 +75,8 @@ class Explanation(BaseModel):
     caveats: list[str]
 
 
-class ReferenceRun(BaseModel):
-    reference: str
+class ToolRun(BaseModel):
+    reference: str  # tool name
     status: Literal["ran", "skipped", "failed"]
     selection: Selection
     rationale: str = ""
@@ -90,15 +89,18 @@ class ReferenceRun(BaseModel):
 
 class DatasetResult(BaseModel):
     dataset: Dataset
-    runs: list[ReferenceRun]
+    runs: list[ToolRun]
 
 
 @dataclass(frozen=True)
 class Tool:
     name: str
     slug: str  # used in output file names
-    candidates: Callable[[Dataset], Awaitable[tuple[list[Candidate], list[str]]]]  # candidates, and others considered
+    # Proposes candidates, and names others considered. None for a tool that needs no reference.
+    candidates: Callable[[Dataset], Awaitable[tuple[list[Candidate], list[str]]]] | None
     run: Callable[[Dataset, Selection], Awaitable[tuple[list[str], dict, float]]]  # outputs, summary, seconds
+    description: str = ""  # for a tool without candidates: why it applies
+    note: str = ""  # for a tool without candidates: what it will do
 
 
 # ---------------------------------------------------------------- selection
@@ -124,6 +126,9 @@ async def _suitability(dataset: Dataset, tool: Tool, candidate: Candidate) -> tu
 
 async def select(tool: Tool, dataset: Dataset) -> Selection:
     """Judge each candidate the tool proposes and keep the most suitable one."""
+    if tool.candidates is None:
+        return Selection(reference=tool.name, description=tool.description, verdict="suitable",
+                         reasons=["needs no reference"] + ([tool.note] if tool.note else []))
     candidates, others = await tool.candidates(dataset)
     if not candidates:
         return Selection(reference=tool.name, verdict="not_suitable", alternatives=others,
@@ -234,7 +239,7 @@ async def explain(dataset: Dataset, selection: Selection) -> Explanation:
                 f"Verdict: {selection.verdict.replace('_', ' ')}"
             ))
         return result.final_output_as(Explanation)
-    except (AgentsException, APIError) as exc:
+    except Exception as exc:  # the rationale is an extra: its failure must never fail the run
         log(f"  rationale for {selection.reference} on {dataset.name} not written ({type(exc).__name__})")
         return Explanation(rationale="Selected by the decision model: " + "; ".join(selection.reasons), caveats=[])
 
@@ -256,7 +261,9 @@ sample = adata.X[:200]
 sample = sample.toarray() if sp.issparse(sample) else np.asarray(sample)
 normalized_from_counts = bool(sample.min() >= 0 and np.allclose(sample, np.round(sample)))
 if normalized_from_counts:
-    # CellTypist expects log1p of counts normalized to 10,000 per cell.
+    # CellTypist expects log1p of counts normalized to 10,000 per cell. The counts stay in a layer.
+    if "counts" not in adata.layers:
+        adata.layers["counts"] = adata.X.copy()
     sc.pp.normalize_total(adata, target_sum=1e4)
     sc.pp.log1p(adata)
 
@@ -264,11 +271,6 @@ models.download_models(model=P["model"])
 model = models.Model.load(model=P["model"])
 predictions = celltypist.annotate(adata, model=model, majority_voting=True)
 result = predictions.to_adata(insert_conf_by="majority_voting")
-
-if "X_umap" in result.obsm:
-    sc.settings.figdir = "/output/"
-    sc.pl.umap(result, color=["majority_voting", "conf_score"], ncols=1, save=P["plot_suffix"], show=False)
-result.write_h5ad(P["output"])
 
 labels = result.obs["majority_voting"].value_counts()
 labels = labels[labels > 0]
@@ -283,6 +285,12 @@ summary = {
     "confidence_column": "conf_score",
     "confidence_quartiles": [round(float(q), 3) for q in result.obs["conf_score"].quantile([0.25, 0.5, 0.75])],
 }
+
+# The annotated file is written last, so a failure above leaves no file that looks like a result.
+if "X_umap" in result.obsm:
+    sc.settings.figdir = "/output/"
+    sc.pl.umap(result, color=["majority_voting", "conf_score"], ncols=1, save=P["plot_suffix"], show=False)
+result.write_h5ad(P["output"])
 with open(P["summary"], "w") as handle:
     json.dump(summary, handle)
 '''
@@ -299,7 +307,6 @@ azimuth.azimuth_embed()
 umap = azimuth.azimuth_umap()
 result = azimuth.pack_adata()
 result.obsm["X_umap"] = umap
-result.write_h5ad(P["output"])
 
 labels = result.obs["final_level_labels"].value_counts()
 labels = labels[labels > 0]
@@ -312,6 +319,9 @@ summary = {
     "confidence_quartiles": [round(float(q), 3)
                              for q in result.obs["final_level_confidence"].astype(float).quantile([0.25, 0.5, 0.75])],
 }
+
+# The annotated file is written last, so a failure above leaves no file that looks like a result.
+result.write_h5ad(P["output"])
 with open(P["summary"], "w") as handle:
     json.dump(summary, handle)
 '''
@@ -329,7 +339,7 @@ sc.pl.umap(adata, color=["final_level_labels", "final_level_confidence"], ncols=
 _container_slots = asyncio.Semaphore(MAX_CONCURRENT_CONTAINERS)
 
 
-async def _container(dataset: Dataset, image: str, script: str, params: dict, output_name: str) -> tuple[Path, float]:
+async def run_script(dataset: Dataset, image: str, script: str, params: dict, output_name: str) -> tuple[Path, float]:
     """Run one script in a container. Returns the output file and the run time, excluding the wait for a slot."""
     code = script.replace("__PARAMS__", repr(json.dumps(params)))
     async with _container_slots:
@@ -340,6 +350,13 @@ async def _container(dataset: Dataset, image: str, script: str, params: dict, ou
                 output_name, code, CONTAINER_TIMEOUT_SECONDS,
             )
         return output, time.monotonic() - started
+
+
+def discard(*paths: Path) -> None:
+    """Remove files a failed run left behind, so they are neither taken for results nor block a rerun."""
+    for path in paths:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
 
 
 def _collect(output: Path, plot: Path, summary: Path, seconds: float) -> tuple[list[str], dict, float]:
@@ -354,23 +371,29 @@ def _collect(output: Path, plot: Path, summary: Path, seconds: float) -> tuple[l
 
 async def _run_celltypist(dataset: Dataset, selection: Selection) -> tuple[list[str], dict, float]:
     name = f"{dataset.stem}_celltypist"
-    output, seconds = await _container(dataset, CELLTYPIST_IMAGE_NAME, CELLTYPIST_SCRIPT, {
-        "input": f"/input/{dataset.name}", "model": selection.model,
-        "output": f"/output/{name}.h5ad", "summary": f"/output/{name}_summary.json",
-        "plot_suffix": f"_{name}.png",
-    }, f"{name}.h5ad")
-    return _collect(output, output.with_name(f"umap_{name}.png"), output.with_name(f"{name}_summary.json"), seconds)
+    folder = Path(dataset.output_dir)
+    plot, summary = folder / f"umap_{name}.png", folder / f"{name}_summary.json"
+    try:
+        output, seconds = await run_script(dataset, CELLTYPIST_IMAGE_NAME, CELLTYPIST_SCRIPT, {
+            "input": f"/input/{dataset.name}", "model": selection.model,
+            "output": f"/output/{name}.h5ad", "summary": f"/output/{summary.name}",
+            "plot_suffix": f"_{name}.png",
+        }, f"{name}.h5ad")
+    except BaseException:
+        discard(plot, summary)  # the script draws the plot before it writes the annotated file
+        raise
+    return _collect(output, plot, summary, seconds)
 
 
 async def _run_panhumanpy(dataset: Dataset, selection: Selection) -> tuple[list[str], dict, float]:
     name = f"{dataset.stem}_panhumanpy"
-    output, seconds = await _container(dataset, PANHUMANPY_IMAGE_NAME, PANHUMANPY_SCRIPT, {
+    output, seconds = await run_script(dataset, PANHUMANPY_IMAGE_NAME, PANHUMANPY_SCRIPT, {
         "input": f"/input/{dataset.name}",
         "output": f"/output/{name}.h5ad", "summary": f"/output/{name}_summary.json",
     }, f"{name}.h5ad")
     plot = output.with_name(f"umap_{name}.png")
     try:  # the plot uses scanpy, which only the CellTypist image has
-        await _container(dataset, CELLTYPIST_IMAGE_NAME, PANHUMANPY_PLOT_SCRIPT, {
+        await run_script(dataset, CELLTYPIST_IMAGE_NAME, PANHUMANPY_PLOT_SCRIPT, {
             "annotated": f"/output/{name}.h5ad", "plot_suffix": f"_{name}.png",
         }, plot.name)
     except (RuntimeError, OSError, ValueError) as exc:
@@ -378,46 +401,7 @@ async def _run_panhumanpy(dataset: Dataset, selection: Selection) -> tuple[list[
     return _collect(output, plot, output.with_name(f"{name}_summary.json"), seconds)
 
 
-TOOLS = [
+REFERENCE_TOOLS = [
     Tool("CellTypist", "celltypist", _celltypist_candidates, _run_celltypist),
     Tool("panhumanpy", "panhumanpy", _panhumanpy_candidates, _run_panhumanpy),
 ]
-
-
-def expected_outputs(dataset: Dataset) -> list[Path]:
-    """Annotated files the tools may write for a dataset; intake checks none exist yet."""
-    return [Path(dataset.output_dir) / f"{dataset.stem}_{tool.slug}.h5ad" for tool in TOOLS]
-
-
-async def plan_dataset(dataset: Dataset) -> list[Selection]:
-    """One selection per tool. Fast: only the decision model is called."""
-    return list(await asyncio.gather(*(select(tool, dataset) for tool in TOOLS)))
-
-
-async def _run(dataset: Dataset, tool: Tool, selection: Selection) -> ReferenceRun:
-    """Carry out one selection. Failures are reported, not raised."""
-    chosen = f" with {selection.model}" if selection.model else ""
-    if selection.verdict == "not_suitable":
-        log(f"[{dataset.name}] {tool.name}: skipped. {selection.reasons[0]}")
-        return ReferenceRun(reference=tool.name, status="skipped", selection=selection)
-
-    log(f"[{dataset.name}] {tool.name}{chosen}: queued to run")
-    explanation = asyncio.create_task(explain(dataset, selection))
-    try:
-        outputs, summary, seconds = await tool.run(dataset, selection)
-        status, error = "ran", None
-        log(f"[{dataset.name}] {tool.name}{chosen}: done, {seconds:.0f}s in the container")
-    except (RuntimeError, OSError, ValueError) as exc:
-        outputs, summary, seconds, status, error = [], {}, None, "failed", str(exc)
-        log(f"[{dataset.name}] {tool.name}{chosen}: FAILED. {str(exc).strip()[-300:]}")
-    text = await explanation
-    return ReferenceRun(
-        reference=tool.name, status=status, selection=selection, rationale=text.rationale,
-        caveats=text.caveats, outputs=outputs, summary=summary, error=error, seconds=seconds,
-    )
-
-
-async def annotate_dataset(dataset: Dataset, plan: list[Selection]) -> DatasetResult:
-    """Run a confirmed plan (one selection per tool, in TOOLS order) for one dataset."""
-    runs = await asyncio.gather(*(_run(dataset, tool, selection) for tool, selection in zip(TOOLS, plan)))
-    return DatasetResult(dataset=dataset, runs=list(runs))

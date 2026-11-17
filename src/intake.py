@@ -26,9 +26,10 @@ from configs import (
     ORCHESTRATION_MODEL_NAME,
     ORCHESTRATION_MODEL_REASONING_LEVEL,
 )
+from annotation import expected_outputs, plan_dataset
 from decision import decide, noul
 from query_context_types import Dataset, Query
-from reference_based import Selection, expected_outputs, plan_dataset
+from reference_based import Selection
 from utils import tool_error_handler
 
 CONTEXT_FIELDS = {"species": "species", "tissue": "tissue", "health_state": "health or disease state"}
@@ -81,7 +82,10 @@ async def list_files(directory: str, pattern: str | None = None, max_depth: int 
         return f"No files matching {pattern or '*.h5ad'} under {base}"
     lines = []
     for path in files[:MAX_LISTED_FILES]:
-        stat = path.stat()
+        try:
+            stat = path.stat()
+        except OSError:  # a broken link or a file that vanished: not something to annotate
+            continue
         modified = time.strftime("%Y-%m-%d", time.localtime(stat.st_mtime))
         lines.append(f"{path}\t{stat.st_size / 1e6:.0f} MB\tmodified {modified}")
     if len(files) > MAX_LISTED_FILES:

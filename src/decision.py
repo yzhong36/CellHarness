@@ -36,14 +36,17 @@ def score(instructions: str, levels: list[str]) -> dict:
 
 
 def _brief(answer: dict) -> str:
-    """One answer in a few words, for the trace."""
-    kind = answer["type"]
-    if kind == "noul":
-        return f"yes {answer['noul']:.2f}"
-    if kind == "score":
-        level, probability = top_level(answer)
-        return f"{answer['legend'][str(level)][:80]} ({probability:.2f})"
-    return f"{answer['choice']} ({answer['confidence']:.2f})"
+    """One answer in a few words, for the trace. Never fails: the trace must not break a decision."""
+    try:
+        kind = answer["type"]
+        if kind == "noul":
+            return f"yes {answer['noul']:.2f}"
+        if kind == "score":
+            level, probability = top_level(answer)
+            return f"{answer['legend'][str(level)][:80]} ({probability:.2f})"
+        return f"{answer['choice']} ({answer['confidence']:.2f})"
+    except (KeyError, TypeError, ValueError):
+        return str(answer)[:120]
 
 
 def top_level(answer: dict) -> tuple[int, float]:
@@ -63,7 +66,8 @@ async def _post(client: httpx.AsyncClient, state: str, questions: dict[str, dict
         except httpx.TransportError:
             if attempt == _ATTEMPTS - 1:
                 raise
-        await asyncio.sleep(2 ** attempt)
+        if attempt < _ATTEMPTS - 1:
+            await asyncio.sleep(2 ** attempt)
     if response.status_code != 200:
         raise RuntimeError(f"Decision model request failed ({response.status_code}): {response.text[:500]}")
     return response.json()["answers"]

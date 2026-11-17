@@ -5,6 +5,7 @@ mounts, network access and resource limits depend on the cluster configuration.
 """
 
 import asyncio
+import contextlib
 import os
 import selectors
 import shutil
@@ -279,6 +280,9 @@ async def run_container(
     )
     result = await asyncio.to_thread(executor.execute, code, timeout)
     if result.error or result.timed_out or result.exit_code != 0:
+        # The output did not exist before this run, so whatever is there now is half-written.
+        with contextlib.suppress(OSError):
+            output_path.unlink(missing_ok=True)
         raise RuntimeError(
             "Container execution failed: "
             f"error={result.error}, timed_out={result.timed_out}, "

@@ -66,10 +66,17 @@ async def chat(agent, state, session):
             print(f"\nError: {type(exc).__name__}: {exc}")
             continue
 
-        if not state.ready:
-            # No plan to start yet: the agent's reply is its question to the user.
-            state.transcript.append(("assistant", str(result.final_output)))
-            print(f"\nAgent: {result.final_output}")
+        if state.ready and state.plan is None:
+            # The agent asked to start while its latest request was being rejected: nothing to start.
+            state.ready = False
+            reply = "That request was not valid, so there is no plan to start. Please tell me what to change."
+        elif not state.ready:
+            reply = str(result.final_output)  # no plan to start yet: the agent's question to the user
+        else:
+            reply = None
+        if reply is not None:
+            state.transcript.append(("assistant", reply))
+            print(f"\nAgent: {reply}")
             continue
 
         state.ready = False
@@ -84,7 +91,11 @@ async def chat(agent, state, session):
                 print("\nNot started. Tell me what to change.")
             continue
 
-        _, report, report_files = await annotate(query, plan)
+        try:
+            _, report, report_files = await annotate(query, plan)
+        except Exception as exc:  # keep the session alive; tool failures are already inside the report
+            print(f"\nAnnotation stopped: {type(exc).__name__}: {exc}")
+            continue
         print(f"\n{report}")
         for path in report_files:
             print(f"Report saved: {path}")

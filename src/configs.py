@@ -19,7 +19,7 @@ ORCHESTRATION_MODEL_REASONING_LEVEL = 'max'
 BASE_MODEL_NAME = 'qwen3.8-27b'
 BASE_MODEL_REASONING_LEVEL = 'high'
 
-# Knowledge model: not used yet
+# Knowledge model: names each cluster from its marker genes
 KNOWLEDGE_MODEL_NAME = 'glm-5.3-flash'
 KNOWLEDGE_MODEL_REASONING_LEVEL = 'high'
 
@@ -45,6 +45,31 @@ CELLTYPIST_CATALOG_URL = 'https://celltypist.cog.sanger.ac.uk/models/models.json
 CELLTYPIST_SHORTLIST_SIZE = 3
 
 # ----------------------------------------------------------------------------
+# Clustering-based annotation
+# ----------------------------------------------------------------------------
+# Leiden resolutions; every one is clustered and annotated
+MARKER_RESOLUTIONS = [0.2, 0.4, 0.6, 0.8, 1.0]
+
+# Marker genes per cluster: the test, the filters, and how many top genes are kept
+MARKER_TEST_METHOD = 'wilcoxon'
+MARKER_USE_RAW = False
+MARKER_MAX_PVAL = 0.001
+MARKER_MIN_LOGFC = 0.25
+MARKER_MIN_PCT = 0.25
+MARKER_TOP_N = 30
+
+# Times the knowledge model is asked before a cluster is left unassigned
+MARKER_ANNOTATION_ATTEMPTS = 3
+
+# Review of cluster names by the decision model: a name whose support by the markers is
+# below this goes back to the knowledge model, at most this many times
+MARKER_MIN_SUPPORT = 0.5
+MARKER_REVIEW_ROUNDS = 2
+
+# Two names are merged only if "the same cell type" is more likely than not
+MARKER_MERGE_MIN_PROBABILITY = 0.5
+
+# ----------------------------------------------------------------------------
 # Containers
 # ----------------------------------------------------------------------------
 CONTAINER_RUNTIME = 'apptainer'
@@ -52,5 +77,5 @@ CELLTYPIST_IMAGE_NAME = '/N/project/SpatialML/LLM/agentic_workflow/CellHarness/d
 PANHUMANPY_IMAGE_NAME = '/N/project/SpatialML/LLM/agentic_workflow/CellHarness/docker_repo/panhumanpy/reference_mapping_tools_single_cells_panhumanpy-latest.sif'
 
 # Containers running at once, and the time limit for each run
-MAX_CONCURRENT_CONTAINERS = 4
+MAX_CONCURRENT_CONTAINERS = 10
 CONTAINER_TIMEOUT_SECONDS = 7200

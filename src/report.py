@@ -3,7 +3,7 @@
 import time
 from pathlib import Path
 
-from reference_based import DatasetResult, ReferenceRun
+from reference_based import DatasetResult, ToolRun
 
 NOTE = (
     "Reference-based tools give every cell the closest label in their reference, so cell types that a "
@@ -11,10 +11,12 @@ NOTE = (
 )
 
 
-def _result_lines(run: ReferenceRun) -> list[str]:
+def _result_lines(run: ToolRun) -> list[str]:
     summary = run.summary
     if not summary:
         return []
+    if "lines" in summary:  # the tool wrote its own result lines
+        return summary["lines"]
     low, median, high = summary["confidence_quartiles"]
     line = (f"- Result: {summary['cells']:,} cells, {summary['labels']} labels in `{summary['label_column']}`; "
             f"`{summary['confidence_column']}` quartiles {low} / {median} / {high}")
@@ -26,7 +28,7 @@ def _result_lines(run: ReferenceRun) -> list[str]:
     return [line, f"- Most common labels: {top}"]
 
 
-def _run_lines(run: ReferenceRun) -> list[str]:
+def _run_lines(run: ToolRun) -> list[str]:
     selection = run.selection
     model = f" with `{selection.model}`" if selection.model else ""
     verdict = f", {selection.verdict.replace('_', ' ')}" if run.status != "skipped" else ""
