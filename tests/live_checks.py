@@ -1,6 +1,6 @@
-"""Checks against the live decision model. Run: python tests/live_checks.py
+"""Checks against the live models. Run: python tests/live_checks.py
 
-These call the real endpoint, so results can shift when the model or the
+These call the real endpoint, so results can shift when a model or the
 CellTypist catalog changes. A failure means: look at the case, not necessarily a bug.
 """
 
@@ -10,6 +10,11 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from agents import set_default_openai_client, set_tracing_disabled  # noqa: E402
+from openai import AsyncOpenAI  # noqa: E402
+
+from configs import API_KEY, API_URL  # noqa: E402
 
 from intake import DatasetRequest, check_requests, unsupported_context  # noqa: E402
 from query_context_types import Dataset  # noqa: E402
@@ -142,15 +147,24 @@ async def check_merging() -> int:
 # Markers of a T cell cluster and of a ciliated cell cluster, from the GTEx lung data
 T_CELL_MARKERS = ["ARHGAP15", "SKAP1", "PARP8", "FYN", "PTPRC", "ANKRD44", "FKBP5", "SYTL3", "THEMIS", "CD247", "ITK"]
 CILIATED_MARKERS = ["C4orf22", "AGBL4", "DNAH12", "LRRIQ1", "HYDIN", "TMEM232", "CDHR3", "STK33", "CFAP54", "DNAH7"]
-REVIEW = [(T_CELL_MARKERS, "T cell", True), (T_CELL_MARKERS, "lymphatic endothelial cell", False),
-          (CILIATED_MARKERS, "ciliated cell", True), (CILIATED_MARKERS, "T cell", False)]
+# Markers of a fibroblast cluster from the GTEx lung data, and of a sweat gland cluster from the GTEx skin
+# data: clusters without the textbook markers, where a correct name is easy to doubt
+FIBROBLAST_MARKERS = ["SLIT2", "PRKG1", "LAMA2", "LSAMP", "RBMS3", "ARHGAP6", "ROBO2", "CACNA1C", "PLEKHH2", "RORA",
+                      "SLIT3", "A2M", "USP53", "CACNB2", "CCBE1", "SVEP1", "SH3D19", "SCN7A", "MACF1", "ITGA8"]
+SWEAT_GLAND_MARKERS = ["DCD", "SCGB2A2", "ESRRG", "ERBB4", "SLC12A2", "PDE4D", "SCGB1D2", "AZGP1", "TRPS1", "ALCAM",
+                       "TTC6", "XBP1", "SERHL2", "SHANK2", "STK39", "PIP"]
+# (tissue, markers, name, supported?)
+REVIEW = [("lung", T_CELL_MARKERS, "T cell", True), ("lung", T_CELL_MARKERS, "lymphatic endothelial cell", False),
+          ("lung", CILIATED_MARKERS, "ciliated cell", True), ("lung", CILIATED_MARKERS, "T cell", False),
+          ("lung", FIBROBLAST_MARKERS, "fibroblast", True), ("lung", FIBROBLAST_MARKERS, "smooth muscle cell", False),
+          ("skin", SWEAT_GLAND_MARKERS, "eccrine sweat gland cell", True),
+          ("skin", SWEAT_GLAND_MARKERS, "sebaceous gland cell", False)]
 
 
 async def check_review() -> int:
     failures = 0
-    lung = dataset("human", "lung", "healthy")
-    for markers, name, supported in REVIEW:
-        value = await name_support(lung, markers, name)
+    for tissue, markers, name, supported in REVIEW:
+        value, _ = await name_support(dataset("human", tissue, "healthy"), markers, name)
         ok = (value >= 0.5) == supported
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} support {value:.2f} for '{name}' given {markers[4]}, {markers[8]}, ...; "
@@ -159,13 +173,15 @@ async def check_review() -> int:
 
 
 async def main() -> int:
+    set_tracing_disabled(True)  # checks leave no trace
+    set_default_openai_client(AsyncOpenAI(base_url=API_URL, api_key=API_KEY), use_for_tracing=False)
     print("== path and field checks (no model)")
     failures = check_paths()
     print("\n== clustering helpers (no model)")
     failures += check_clustering_helpers()
     print("\n== same-cell-type merging (decision model)")
     failures += await check_merging()
-    print("\n== review of cluster names (decision model)")
+    print("\n== review of cluster names (knowledge model and decision model)")
     failures += await check_review()
     print("\n== context supported by the user's messages (decision model)")
     failures += await check_context()

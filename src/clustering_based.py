@@ -5,10 +5,11 @@ Needs no reference. For one dataset:
      the marker genes of each cluster.
   2. The knowledge model names each cluster from its markers and the dataset
      context, one call per resolution so names stay consistent within it.
-  3. The decision model reviews every name: how well do the cluster's markers
-     support it? Weakly supported names go back to the knowledge model with
-     that feedback, for a bounded number of rounds; the best-supported name
-     proposed for a cluster is kept.
+  3. Every name is reviewed. The knowledge model, in a separate call that sees
+     one cluster only, comments on how well the markers support the name; the
+     decision model turns that comment into a support score. Weakly supported
+     names go back to the annotator with the score and the comment, for a
+     bounded number of rounds; the best-supported name proposed is kept.
   4. The decision model compares the names within each resolution; clusters
      whose names mean the same cell type are merged under one name.
   5. The decision model rates how granular each resolution's annotation is;
@@ -162,9 +163,9 @@ def _annotator() -> Agent:
             "Name the cell type of each cluster. Use a standard cell type name, in the singular, as "
             "specific as the markers support and consistent with the dataset's species and tissue. "
             "For each cluster, list the three to five of its own given markers that support the name most. "
-            "A cluster may come with names already tried and a reviewer's score, from 0 to 1, for how well "
-            "its markers support each. Reconsider such a cluster: give a better-supported name if there is "
-            "one, or the best of the tried names if not. "
+            "A cluster may come with names already tried, each with a reviewer's score, from 0 to 1, for how "
+            "well its markers support it, and the reviewer's comment. Reconsider such a cluster: give a "
+            "better-supported name if there is one, or the best of the tried names if not. "
             "Give exactly one answer per cluster, in the same order as the clusters are listed."
         ),
         output_type=ClusterNames,
@@ -218,7 +219,7 @@ async def propose_names(dataset: Dataset, clusters: dict[str, dict], feedback: d
     return named
 
 
-# ------------------------------------------------- review (decision model)
+# -------------------------------- review (knowledge model and decision model)
 
 @dataclass
 class NamedCluster:
@@ -226,39 +227,80 @@ class NamedCluster:
     cell_type: str
     key_markers: list[str]
     support: float  # probability, from the decision model, that the markers support the name
-    tried: list[tuple[str, float]] = field(default_factory=list)  # every name proposed, with its support
+    # Every name proposed, with its support and the reviewer's comment.
+    tried: list[tuple[str, float, str]] = field(default_factory=list)
     settled: bool = False  # no further revision will be asked
 
 
-async def name_support(dataset: Dataset, markers: list[str], name: str) -> float:
-    """How well a cluster's markers support a proposed name, as judged by the decision model."""
+def _reviewer() -> Agent:
+    return Agent(
+        name="Cluster name reviewer",
+        instructions=(
+            "You are an expert cell biologist reviewing a cell type name given to one cluster of a single-cell "
+            "dataset. You are given the dataset context, the cluster's marker genes ordered from strongest, and "
+            "the proposed name. The markers are only the cluster's top differentially expressed genes, so a "
+            "well-known marker missing from the list is not by itself evidence against a name. Judge whether "
+            "the listed genes point to this cell type, as specifically as it is named. In one or two "
+            "sentences, say whether the markers support the name and which of them support or contradict it. "
+            "Do not name or suggest any other cell type: the annotator must reconsider from your evidence alone."
+        ),
+        model=KNOWLEDGE_MODEL_NAME,
+        model_settings=ModelSettings(
+            reasoning=Reasoning(effort=KNOWLEDGE_MODEL_REASONING_LEVEL),
+            temperature=KNOWLEDGE_MODEL_TEMPERATURE,
+        ),
+    )
+
+
+async def name_support(dataset: Dataset, markers: list[str], name: str) -> tuple[float, str]:
+    """How well a cluster's markers support a proposed name, and the reviewer's comment.
+
+    The knowledge model writes the comment: it knows marker biology better than the decision
+    model does. The decision model turns the comment into a probability: it is the more
+    reliable of the two at giving a verdict. If no comment can be had, the decision model
+    judges from the markers alone.
+    """
+    case = f"Dataset: {dataset.context()}\nMarkers: {', '.join(markers)}\nProposed name: {name}"
+    comment = ""
+    for _ in range(MARKER_ANNOTATION_ATTEMPTS):
+        try:
+            async with api_slots:
+                result = await Runner.run(_reviewer(), case)
+        except (AgentsException, APIError) as exc:
+            log(f"  review of '{name}' for {dataset.name} failed once ({type(exc).__name__}); asking again")
+            continue
+        comment = " ".join(str(result.final_output or "").split())
+        if comment:
+            break
     answer = await decide(
         "You are an expert cell biologist reviewing a cell type name given to one cluster of a single-cell "
-        f"dataset. Dataset: {dataset.context()}\nMarkers: {', '.join(markers)}\nProposed name: {name}",
+        f"dataset. {case}" + (f"\nReviewer's comment: {comment}" if comment else ""),
         {"supported": noul("Do the marker genes support the proposed cell type name?")},
     )
-    return answer["supported"]["noul"]
+    return answer["supported"]["noul"], comment
 
 
-async def _judge(dataset: Dataset, clusters: dict[str, dict], proposals: dict[str, ClusterName]) -> dict[str, float]:
-    # One request per name: the decision model is sharpest when asked one thing at a time.
-    scores = await asyncio.gather(*(name_support(dataset, clusters[cluster]["markers"], proposal.cell_type)
-                                    for cluster, proposal in proposals.items()))
-    return dict(zip(proposals, scores))
+async def _judge(
+    dataset: Dataset, clusters: dict[str, dict], proposals: dict[str, ClusterName]
+) -> dict[str, tuple[float, str]]:
+    # One review per name: a reviewer that sees a single cluster judges it on its own evidence.
+    reviews = await asyncio.gather(*(name_support(dataset, clusters[cluster]["markers"], proposal.cell_type)
+                                     for cluster, proposal in proposals.items()))
+    return dict(zip(proposals, reviews))
 
 
 async def name_clusters(dataset: Dataset, clusters: dict[str, dict]) -> dict[str, NamedCluster]:
     """Name every cluster of one resolution that has markers, with review.
 
-    The knowledge model proposes names and the decision model judges each one. Names judged
-    weakly supported go back to the knowledge model with the scores so far. For each cluster
-    the best-supported name is kept, so a revision can only improve on the first proposal.
+    The knowledge model proposes names and every name is reviewed. Names judged weakly
+    supported go back to the knowledge model with the scores and comments so far. For each
+    cluster the best-supported name is kept, so a revision can only improve on the first proposal.
     """
     clusters = {cluster: info for cluster, info in clusters.items() if info["markers"]}
     proposals = await propose_names(dataset, clusters, {})
-    support = await _judge(dataset, clusters, proposals)
-    named = {cluster: NamedCluster(proposal.cell_type, proposal.key_markers, support[cluster],
-                                   [(proposal.cell_type, support[cluster])])
+    reviews = await _judge(dataset, clusters, proposals)
+    named = {cluster: NamedCluster(proposal.cell_type, proposal.key_markers, reviews[cluster][0],
+                                   [(proposal.cell_type, *reviews[cluster])])
              for cluster, proposal in proposals.items()}
 
     for _ in range(MARKER_REVIEW_ROUNDS):
@@ -266,23 +308,25 @@ async def name_clusters(dataset: Dataset, clusters: dict[str, dict]) -> dict[str
                 if name.support < MARKER_MIN_SUPPORT and not name.settled}
         if not weak:
             break
-        feedback = {cluster: "Names tried, with the reviewer's support score: "
-                             + ", ".join(f"{name} ({value:.2f})" for name, value in named[cluster].tried)
+        feedback = {cluster: "Names tried, with the reviewer's support score and comment:"
+                             + "".join(f"\n    - {name} ({value:.2f}): {comment}"
+                                       for name, value, comment in named[cluster].tried)
                     for cluster in weak}
         revised = await propose_names(dataset, weak, feedback)
         fresh = {cluster: proposal for cluster, proposal in revised.items()
-                 if proposal.cell_type.lower() not in {name.lower() for name, _ in named[cluster].tried}}
-        support = await _judge(dataset, clusters, fresh)
+                 if proposal.cell_type.lower() not in {name.lower() for name, _, _ in named[cluster].tried}}
+        reviews = await _judge(dataset, clusters, fresh)
         for cluster in weak:
             current = named[cluster]
             if cluster not in fresh:
                 current.settled = True  # the knowledge model stands by a name it already gave
                 continue
             proposal = fresh[cluster]
-            current.tried.append((proposal.cell_type, support[cluster]))
-            if support[cluster] > current.support:
+            support, comment = reviews[cluster]
+            current.tried.append((proposal.cell_type, support, comment))
+            if support > current.support:
                 current.cell_type, current.key_markers, current.support = (
-                    proposal.cell_type, proposal.key_markers, support[cluster])
+                    proposal.cell_type, proposal.key_markers, support)
     return named
 
 
@@ -415,7 +459,7 @@ def _review_lines(named: dict[str, dict[str, NamedCluster]]) -> list[str]:
                for res, cluster, name in reviewed if name.cell_type != name.tried[0][0]]
     total = sum(len(clusters) for clusters in named.values())
     weak = sum(1 for clusters in named.values() for name in clusters.values() if name.support < MARKER_MIN_SUPPORT)
-    lines = [f"- Review by the decision model: {total} names judged; {len(reviewed)} received a new proposal; "
+    lines = [f"- Review: {total} names judged; {len(reviewed)} received a new proposal; "
              f"{len(changed)} changed; {weak} still below {MARKER_MIN_SUPPORT} support"]
     if changed:
         lines.append("- Names changed after review: " + "; ".join(changed))
@@ -505,7 +549,8 @@ async def _name_and_label(dataset: Dataset, name: str, work: dict, plot: Path) -
     }, plot.name)
 
     caveats = ["Cell type names come from a language model reading marker genes and the dataset context, and "
-               "are reviewed by a second model; they are not checked against a reference."]
+               "are reviewed by the same model in a separate call, scored by a decision model; they are not checked "
+               "against a reference."]
     weak = sum(1 for clusters in named.values() for kept in clusters.values() if kept.support < MARKER_MIN_SUPPORT)
     if weak:
         caveats.append(f"{weak} cluster name(s) across the resolutions kept a support below {MARKER_MIN_SUPPORT} "

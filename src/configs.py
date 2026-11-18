@@ -23,7 +23,7 @@ ORCHESTRATION_MODEL_REASONING_LEVEL = 'max'
 BASE_MODEL_NAME = 'qwen3.8-27b'
 BASE_MODEL_REASONING_LEVEL = 'high'
 
-# Knowledge model: names each cluster from its marker genes
+# Knowledge model: names each cluster from its marker genes, and reviews each name in a separate call
 KNOWLEDGE_MODEL_NAME = 'glm-5.3-flash'
 KNOWLEDGE_MODEL_REASONING_LEVEL = 'high'
 # 0 is the lowest setting: names repeat more often between runs, though not always
@@ -66,8 +66,8 @@ MARKER_TOP_N = 30
 # Times the knowledge model is asked before a cluster is left unassigned
 MARKER_ANNOTATION_ATTEMPTS = 3
 
-# Review of cluster names by the decision model: a name whose support by the markers is
-# below this goes back to the knowledge model, at most this many times
+# Review of cluster names: the knowledge model comments on each name and the decision model scores
+# the comment. A name whose support is below this goes back to be renamed, at most this many times
 MARKER_MIN_SUPPORT = 0.5
 MARKER_REVIEW_ROUNDS = 2
 
