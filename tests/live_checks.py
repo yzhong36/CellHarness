@@ -19,7 +19,9 @@ from configs import API_KEY, API_URL  # noqa: E402
 from intake import DatasetRequest, check_requests, unsupported_context  # noqa: E402
 from query_context_types import Dataset  # noqa: E402
 from annotation import plan_dataset  # noqa: E402
-from clustering_based import ClusterName, grounded_names, merge_same_types, name_support, pick_levels  # noqa: E402
+from clustering_based import (  # noqa: E402
+    ClusterName, NameTest, broad_types, grounded_names, merge_same_types, name_support, propose_test,
+)
 
 
 def dataset(species: str, tissue: str, state: str, name: str = "a.h5ad") -> Dataset:
@@ -124,8 +126,6 @@ def check_clustering_helpers() -> int:
         ("only a cluster's own markers are kept", grounded_names(aligned, waiting)["5"].key_markers == ["CD3E", "THEMIS"]),
         ("answers that slipped to the wrong cluster are dropped", grounded_names(aligned[::-1], waiting) == {}),
         ("a wrong number of answers is dropped", grounded_names(aligned[:1], waiting) == {}),
-        ("broad is least granular, granular is most", pick_levels({"0.2": 1.1, "0.4": 1.9, "1.0": 1.5}) == {"broad": "0.2", "granular": "0.4"}),
-        ("ties go to the lower and higher resolution", pick_levels({"0.2": 2.0, "0.6": 2.0}) == {"broad": "0.2", "granular": "0.6"}),
     ]
     for name, ok in cases:
         print(f"{'ok  ' if ok else 'FAIL'} {name}")
@@ -144,30 +144,56 @@ async def check_merging() -> int:
     return int(not ok)
 
 
-# Markers of a T cell cluster and of a ciliated cell cluster, from the GTEx lung data
+# Granular names of one annotation -> names that must share a broad type, and names that must keep their own
+GROUP_NAMES = ["basal keratinocyte", "spinous keratinocyte", "granular keratinocyte", "capillary endothelial cell",
+               "endothelial cell", "fibroblast", "melanocyte", "T cell", "sebocyte", "adipocyte"]
+GROUP_TOGETHER = [("basal keratinocyte", "spinous keratinocyte", "granular keratinocyte"),
+                  ("capillary endothelial cell", "endothelial cell")]
+GROUP_ALONE = ["fibroblast", "melanocyte", "T cell", "adipocyte"]
+
+
+async def check_grouping() -> int:
+    groups, notes = await broad_types(dataset("human", "skin", "healthy"), GROUP_NAMES, {})
+    together = all(len({groups[name] for name in names}) == 1 for names in GROUP_TOGETHER)
+    separate = len({groups[names[0]] for names in GROUP_TOGETHER} | {groups[name] for name in GROUP_ALONE}) == len(GROUP_TOGETHER) + len(GROUP_ALONE)
+    alone = all(groups[name] == name for name in GROUP_ALONE)
+    ok = together and separate and alone
+    print(f"{'ok  ' if ok else 'FAIL'} broad types: {groups}")
+    for note in notes:
+        print(f"       {note}")
+    return int(not ok)
+
+
+# Markers of a T cell cluster, from the GTEx lung data
 T_CELL_MARKERS = ["ARHGAP15", "SKAP1", "PARP8", "FYN", "PTPRC", "ANKRD44", "FKBP5", "SYTL3", "THEMIS", "CD247", "ITK"]
-CILIATED_MARKERS = ["C4orf22", "AGBL4", "DNAH12", "LRRIQ1", "HYDIN", "TMEM232", "CDHR3", "STK33", "CFAP54", "DNAH7"]
-# Markers of a fibroblast cluster from the GTEx lung data, and of a sweat gland cluster from the GTEx skin
-# data: clusters without the textbook markers, where a correct name is easy to doubt
-FIBROBLAST_MARKERS = ["SLIT2", "PRKG1", "LAMA2", "LSAMP", "RBMS3", "ARHGAP6", "ROBO2", "CACNA1C", "PLEKHH2", "RORA",
-                      "SLIT3", "A2M", "USP53", "CACNB2", "CCBE1", "SVEP1", "SH3D19", "SCN7A", "MACF1", "ITGA8"]
-SWEAT_GLAND_MARKERS = ["DCD", "SCGB2A2", "ESRRG", "ERBB4", "SLC12A2", "PDE4D", "SCGB1D2", "AZGP1", "TRPS1", "ALCAM",
-                       "TTC6", "XBP1", "SERHL2", "SHANK2", "STK39", "PIP"]
-# (tissue, markers, name, supported?)
-REVIEW = [("lung", T_CELL_MARKERS, "T cell", True), ("lung", T_CELL_MARKERS, "lymphatic endothelial cell", False),
-          ("lung", CILIATED_MARKERS, "ciliated cell", True), ("lung", CILIATED_MARKERS, "T cell", False),
-          ("lung", FIBROBLAST_MARKERS, "fibroblast", True), ("lung", FIBROBLAST_MARKERS, "smooth muscle cell", False),
-          ("skin", SWEAT_GLAND_MARKERS, "eccrine sweat gland cell", True),
-          ("skin", SWEAT_GLAND_MARKERS, "sebaceous gland cell", False)]
+# Tests of two cluster names from the GTEx atlas, with the looked-up share of cells expressing each gene in the
+# cluster and elsewhere. The heart cluster is fibroblasts that were named Schwann cell; the lung name is right.
+# (tissue, name, test, shares, name supported?)
+LOOKUPS = [
+    ("heart", "Schwann cell",
+     NameTest(alternative="cardiac fibroblast", expected=["SOX10", "MPZ", "PLP1", "S100B"],
+              alternative_expected=["COL1A1", "COL1A2", "PDGFRA", "ELN"]),
+     {"SOX10": [0.002, 0.005], "MPZ": [0.004, 0.008], "PLP1": [0.004, 0.006], "S100B": [0.001, 0.007],
+      "COL1A1": [0.244, 0.038], "COL1A2": [0.467, 0.066], "PDGFRA": [0.166, 0.016], "ELN": [0.364, 0.075]}, False),
+    ("lung", "alveolar type 2 cell",
+     NameTest(alternative="alveolar type 1 cell", expected=["SFTPC", "ABCA3", "SFTPA1", "LAMP3"],
+              alternative_expected=["AGER", "PDPN", "CAV1", "RTKN2"]),
+     {"SFTPC": [0.849, 0.036], "ABCA3": [0.744, 0.135], "SFTPA1": [0.672, 0.01], "LAMP3": [0.459, 0.012],
+      "AGER": [0.01, 0.129], "PDPN": [0.009, 0.029], "CAV1": [0.024, 0.268], "RTKN2": [0.01, 0.204]}, True),
+]
 
 
-async def check_review() -> int:
-    failures = 0
-    for tissue, markers, name, supported in REVIEW:
-        value, _ = await name_support(dataset("human", tissue, "healthy"), markers, name)
+async def check_lookup() -> int:
+    test = await propose_test(dataset("human", "lung", "healthy"), T_CELL_MARKERS, "T cell")
+    ok = test is not None and len(test.expected) >= 3 and len(test.alternative_expected) >= 3
+    failures = int(not ok)
+    print(f"{'ok  ' if ok else 'FAIL'} a test is proposed for 'T cell': against "
+          f"'{test.alternative if test else None}', {test.expected if test else []} vs {test.alternative_expected if test else []}")
+    for tissue, name, case, shares, supported in LOOKUPS:
+        value = await name_support(dataset("human", tissue, "healthy"), name, case, shares)
         ok = (value >= 0.5) == supported
         failures += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} support {value:.2f} for '{name}' given {markers[4]}, {markers[8]}, ...; "
+        print(f"{'ok  ' if ok else 'FAIL'} support {value:.2f} for '{name}' over '{case.alternative}'; "
               f"expected {'supported' if supported else 'not supported'}")
     return failures
 
@@ -181,8 +207,10 @@ async def main() -> int:
     failures += check_clustering_helpers()
     print("\n== same-cell-type merging (decision model)")
     failures += await check_merging()
-    print("\n== review of cluster names (knowledge model and decision model)")
-    failures += await check_review()
+    print("\n== grouping into broad cell types (knowledge model and decision model)")
+    failures += await check_grouping()
+    print("\n== names tested against the expression data (knowledge model and decision model)")
+    failures += await check_lookup()
     print("\n== context supported by the user's messages (decision model)")
     failures += await check_context()
     print("\n== reference selection (decision model)")
