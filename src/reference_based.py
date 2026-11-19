@@ -289,7 +289,7 @@ summary = {
 # The annotated file is written last, so a failure above leaves no file that looks like a result.
 if "X_umap" in result.obsm:
     sc.settings.figdir = "/output/"
-    sc.pl.umap(result, color=["majority_voting", "conf_score"], ncols=1, save=P["plot_suffix"], show=False)
+    sc.pl.umap(result, color=["predicted_labels", "majority_voting"], ncols=1, save=P["plot_suffix"], show=False)
 result.write_h5ad(P["output"])
 with open(P["summary"], "w") as handle:
     json.dump(summary, handle)
@@ -333,7 +333,7 @@ import scanpy as sc
 P = json.loads(__PARAMS__)
 sc.settings.figdir = "/output/"
 adata = sc.read_h5ad(P["annotated"])
-sc.pl.umap(adata, color=["final_level_labels", "final_level_confidence"], ncols=1, save=P["plot_suffix"], show=False)
+sc.pl.umap(adata, color=["azimuth_broad", "azimuth_medium", "azimuth_fine"], ncols=1, save=P["plot_suffix"], show=False)
 '''
 
 _container_slots = asyncio.Semaphore(MAX_CONCURRENT_CONTAINERS)
