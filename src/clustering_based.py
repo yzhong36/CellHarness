@@ -6,15 +6,13 @@ Needs no reference. For one dataset:
      context, in one call so the names stay consistent.
   3. Every name is tested against the expression data. The knowledge model names
      the cell type most easily mistaken for it and the genes expected in each of
-     the two; these need not be among the cluster's markers. A container looks up
-     the percentage of cells expressing those genes in the cluster and outside it. The
-     knowledge model reads the result and the decision model gives the verdict: a
-     cluster whose expression supports the other cell type takes its name.
+     the two; these need not be among the cluster's markers. It then reads the
+     percentage of cells expressing those genes in the cluster and outside it (kept
+     from step 1 for every gene) and says which of the two cell types the expression
+     supports: a cluster whose expression supports the other cell type takes its name.
   4. The decision model compares the names; clusters whose names mean the same
      cell type are merged under one name. These are the granular cell types.
-  5. The knowledge model groups the granular names under their broad cell type and
-     the decision model checks each grouping, so every broad type contains its
-     granular types.
+  5. The knowledge model groups the granular names under their broad cell type.
   6. A container writes the names into the annotated file and plots them.
 """
 
@@ -40,20 +38,20 @@ from configs import (
     MARKER_MERGE_MIN_PROBABILITY,
     MARKER_MIN_LOGFC,
     MARKER_MIN_PCT,
-    MARKER_MIN_SUPPORT,
     MARKER_RESOLUTION,
     MARKER_TEST_METHOD,
     MARKER_TOP_N,
     MARKER_USE_RAW,
 )
-from decision import api_slots, decide, noul, score, top_level
+from decision import api_slots, decide, score, top_level
 from query_context_types import Dataset
 from reference_based import Selection, Tool, discard, run_script
 from utils import log
 
 UNASSIGNED = "unassigned"
 
-# Step 1, in the container: cluster the cells and find each cluster's markers.
+# Step 1, in the container: cluster the cells and find each cluster's markers. The marker test also gives the share
+# of cells expressing every gene (any count above zero) in each cluster and in all other cells; step 3 reads it.
 MARKER_SCRIPT = '''
 import json
 import numpy as np
@@ -88,6 +86,7 @@ key = f"leiden_{P['resolution']}"
 sc.tl.leiden(adata, resolution=P["resolution"], key_added=key)
 sizes = adata.obs[key].value_counts()
 clusters = {str(cluster): {"cells": int(cells), "markers": []} for cluster, cells in sizes.items()}
+shares = {"genes": [], "clusters": {}}
 testable = [cluster for cluster, cells in sizes.items() if cells > 1]  # one cell gives no statistics
 if len(sizes) > 1 and testable:
     sc.tl.rank_genes_groups(adata, key, groups=testable, method=P["method"], pts=True, use_raw=P["use_raw"])
@@ -99,6 +98,10 @@ if len(sizes) > 1 and testable:
                    .groupby("group", sort=False, observed=True).head(P["top_n"]))
     for cluster, rows in marker_df.groupby("group", observed=True):
         clusters[str(cluster)]["markers"] = rows["names"].tolist()
+    inside, outside = adata.uns["rank_genes_groups"]["pts"], adata.uns["rank_genes_groups"]["pts_rest"]
+    shares = {"genes": inside.index.astype(str).tolist(),
+              "clusters": {str(cluster): [inside[cluster].round(3).tolist(), outside[cluster].round(3).tolist()]
+                           for cluster in inside.columns}}
     # Keep the marker table with the data; drop the full ranking, which is large.
     adata.uns[f"markers_{P['resolution']}"] = marker_df.reset_index(drop=True).astype({"group": str})
     del adata.uns["rank_genes_groups"]
@@ -106,36 +109,7 @@ if len(sizes) > 1 and testable:
 adata.write_h5ad(P["output"])
 with open(P["work"], "w") as handle:
     json.dump({"cells": int(adata.n_obs), "normalized_from_counts": normalized_from_counts,
-               "computed": computed, "clusters": clusters}, handle)
-'''
-
-# Step 3, in the container: for each cluster, the fraction of cells expressing each gene of its test (any count
-# above zero), in the cluster and in all other cells.
-LOOKUP_SCRIPT = '''
-import json
-import numpy as np
-import scanpy as sc
-
-P = json.loads(__PARAMS__)
-adata = sc.read_h5ad(P["annotated"])
-cluster = adata.obs[f"leiden_{P['resolution']}"].astype(str)
-position = {gene.upper(): i for i, gene in enumerate(adata.var_names)}  # symbols are matched whatever their case
-expressed = adata.X > 0
-expressed = expressed.tocsc() if hasattr(expressed, "tocsc") else np.asarray(expressed)
-everywhere = np.asarray(expressed.sum(axis=0)).ravel()
-
-expressing = {}
-for name, genes in P["genes"].items():
-    inside = (cluster == name).values
-    found = [gene for gene in dict.fromkeys(genes) if gene in position]
-    columns = [position[gene] for gene in found]
-    within = np.asarray(expressed[inside][:, columns].sum(axis=0)).ravel()
-    cells_in, cells_out = max(int(inside.sum()), 1), max(int((~inside).sum()), 1)
-    expressing[name] = {gene: [round(float(count / cells_in), 3), round(float((everywhere[column] - count) / cells_out), 3)]
-                        for gene, column, count in zip(found, columns, within)}
-
-with open(P["work"], "w") as handle:
-    json.dump(expressing, handle)
+               "computed": computed, "clusters": clusters, "shares": shares}, handle)
 '''
 
 # Last step, in the container: add the cell type columns to the annotated file and plot them.
@@ -248,7 +222,7 @@ async def propose_names(dataset: Dataset, clusters: dict[str, dict]) -> dict[str
     return named
 
 
-# ------------------------ testing names against the data (knowledge model and decision model)
+# ---------------------------------------- testing names against the data (knowledge model)
 
 TEST_GENES = 8  # most genes looked up for each of the two cell types of a test
 
@@ -257,6 +231,11 @@ class NameTest(BaseModel):
     alternative: str
     expected: list[str]
     alternative_expected: list[str]
+
+
+class Reading(BaseModel):
+    comment: str
+    supports_name: bool
 
 
 @dataclass
@@ -278,16 +257,16 @@ NOMINATOR = _knowledge_agent("Marker nominator", (
     "dataset's species. They need not be among the listed markers."
 ), NameTest)
 
-TESTING = ("You are an expert cell biologist testing a cell type name given to one cluster of a single-cell dataset "
-           "against the expression data.")
 READER = _knowledge_agent("Expression reviewer", (
-    f"{TESTING} You are given the name, an alternative cell type, and for genes expected in "
+    "You are an expert cell biologist testing a cell type name given to one cluster of a single-cell dataset "
+    "against the expression data. You are given the name, an alternative cell type, and for genes expected in "
     "each of the two the percentage of cells expressing the gene in the cluster and in all other cells of the "
     "dataset. A marker is often detected in only part of the cells of its cell type, so judge each gene by "
     "how much higher its percentage is in the cluster than in the other cells, and compare the two sets of "
-    "genes. In one or two sentences, say which of the two cell types the expression supports and which genes "
-    "show it."
-))
+    "genes. In `comment`, say in one or two sentences which of the two cell types the expression supports and "
+    "which genes show it. Then set `supports_name` to true if the expression supports the name, and to false "
+    "if it supports the alternative."
+), Reading)
 
 
 def _symbols(genes: list[str]) -> list[str]:
@@ -317,61 +296,50 @@ def _expressing(genes: list[str], measured: dict[str, list[float]]) -> str:
     return ", ".join(shown) if shown else "none measured"
 
 
-async def name_support(dataset: Dataset, name: str, test: NameTest, measured: dict[str, list[float]]) -> float:
-    """Probability that the expression supports a cluster's name over the alternative of its test.
+async def supports_name(dataset: Dataset, name: str, test: NameTest, measured: dict[str, list[float]]) -> bool | None:
+    """Whether the expression supports a cluster's name over the alternative of its test; None if no answer came.
 
     measured maps gene -> fraction of cells expressing it in the cluster and in all other cells.
-    The knowledge model reads the numbers and writes a comment: it knows marker biology better
-    than the decision model does. The decision model turns the comment into a probability. If
-    no comment can be had, the decision model judges from the numbers alone.
+    The knowledge model writes its reading before its verdict, and gives the verdict itself.
     """
     case = (f"Dataset: {dataset.context()}\nName: {name}\n"
             f"Genes expected in {name} (cells expressing, in the cluster vs elsewhere): {_expressing(test.expected, measured)}\n"
             f"Alternative: {test.alternative}\n"
             f"Genes expected in {test.alternative} (cells expressing, in the cluster vs elsewhere): "
             f"{_expressing(test.alternative_expected, measured)}")
-    comment = ""
     for _ in range(MARKER_ANNOTATION_ATTEMPTS):
-        comment = " ".join(str(await _ask(READER, case, dataset) or "").split())
-        if comment:
-            break
-    answer = await decide(f"{TESTING} {case}" + (f"\nReviewer's comment: {comment}" if comment else ""), {"supported": noul(
-        f"Does the expression support the name '{name}' over the alternative '{test.alternative}'?")})
-    return answer["supported"]["noul"]
+        answer = await _ask(READER, case, dataset)
+        if answer is not None:
+            return answer.supports_name
+    return None
 
 
-async def tested_names(dataset: Dataset, name: str, clusters: dict[str, dict],
-                     proposals: dict[str, ClusterName]) -> tuple[dict[str, NamedCluster], float]:
-    """Step 3 for every named cluster. Returns the names kept and the seconds spent in the container.
+async def tested_names(dataset: Dataset, clusters: dict[str, dict], shares: dict,
+                       proposals: dict[str, ClusterName]) -> dict[str, NamedCluster]:
+    """Step 3 for every named cluster: one test and one reading per cluster.
 
-    One test per cluster, one container run to look up the genes of all tests, one verdict per
-    cluster. A cluster keeps the annotator's name unless the expression supports the alternative.
-    The outcome of a test is not reported beyond the rename: a name that wins against one
-    alternative may still lose to a third cell type.
+    shares holds, for every gene, the fraction of cells expressing it in each cluster and in all
+    other cells. A cluster keeps the annotator's name unless the expression supports the
+    alternative. The outcome of a test is not reported beyond the rename: a name that wins against
+    one alternative may still lose to a third cell type.
     """
-    tests = dict(zip(proposals, await asyncio.gather(
-        *(propose_test(dataset, clusters[cluster]["markers"], proposal.cell_type) for cluster, proposal in proposals.items())
-    )))
-    lookup, seconds = await run_script(dataset, CELLTYPIST_IMAGE_NAME, LOOKUP_SCRIPT, {
-        "annotated": f"/output/{name}.h5ad", "work": f"/output/{name}_expressing.json", "resolution": MARKER_RESOLUTION,
-        "genes": {cluster: test.expected + test.alternative_expected for cluster, test in tests.items() if test},
-    }, f"{name}_expressing.json")
-    try:
-        expressing = json.loads(lookup.read_text())
-    finally:
-        discard(lookup)  # only carries the fractions out of the container
+    position = {gene.upper(): index for index, gene in enumerate(shares["genes"])}  # symbols matched whatever their case
 
     async def kept(cluster: str, proposal: ClusterName) -> NamedCluster:
-        test, measured = tests[cluster], expressing.get(cluster, {})
-        if test is None or not measured:
+        test = await propose_test(dataset, clusters[cluster]["markers"], proposal.cell_type)
+        inside, outside = shares["clusters"].get(cluster, ([], []))
+        genes = test.expected + test.alternative_expected if test and inside else []
+        measured = {gene: [inside[position[gene]], outside[position[gene]]] for gene in genes if gene in position}
+        verdict = await supports_name(dataset, proposal.cell_type, test, measured) if measured else None
+        if verdict is None:  # no test, no gene found in the data, or no answer: the name stays, untested
             return NamedCluster(proposal.cell_type, proposal.key_markers, proposal.cell_type)
-        if await name_support(dataset, proposal.cell_type, test, measured) >= MARKER_MIN_SUPPORT:
+        if verdict:
             return NamedCluster(proposal.cell_type, proposal.key_markers, proposal.cell_type, tested=True)
         enriched = [gene for gene in test.alternative_expected if gene in measured and measured[gene][0] > measured[gene][1]]
         return NamedCluster(test.alternative, enriched, proposal.cell_type, tested=True)
 
     named = await asyncio.gather(*(kept(cluster, proposal) for cluster, proposal in proposals.items()))
-    return dict(zip(proposals, named)), seconds
+    return dict(zip(proposals, named))
 
 
 # --------------------------------------------------- merging (decision model)
@@ -382,27 +350,21 @@ RELATIONS = [
     "One is a subtype or state of the other",
     "The same cell type under two names",
 ]
-SUBTYPE, SAME_CELL_TYPE = len(RELATIONS) - 2, len(RELATIONS) - 1
+SAME_CELL_TYPE = len(RELATIONS) - 1
 
 
-async def _relation(dataset: Dataset, first: str, second: str, cache: dict) -> tuple[int, float]:
-    """How two cell type names are related: the most probable of RELATIONS and its probability.
-
-    The merge and the grouping ask about some of the same pairs, so answers are cached.
-    """
-    pair = frozenset((first.lower(), second.lower()))
-    if pair not in cache:
-        answer = await decide(
-            "You are an expert cell biologist comparing cell type names given to clusters of one "
-            f"single-cell dataset. Dataset: {dataset.context()}",
-            {"relation": score(f'How are these two cell type names related: "{first}" and "{second}"?', RELATIONS)},
-        )
-        cache[pair] = top_level(answer["relation"])
-    return cache[pair]
+async def _relation(dataset: Dataset, first: str, second: str) -> tuple[int, float]:
+    """How two cell type names are related: the most probable of RELATIONS and its probability."""
+    answer = await decide(
+        "You are an expert cell biologist comparing cell type names given to clusters of one "
+        f"single-cell dataset. Dataset: {dataset.context()}",
+        {"relation": score(f'How are these two cell type names related: "{first}" and "{second}"?', RELATIONS)},
+    )
+    return top_level(answer["relation"])
 
 
 async def merge_same_types(
-    dataset: Dataset, names: dict[str, str], cells: dict[str, int], cache: dict
+    dataset: Dataset, names: dict[str, str], cells: dict[str, int]
 ) -> tuple[dict[str, str], list[str]]:
     """Give clusters of the same cell type one name.
 
@@ -418,7 +380,7 @@ async def merge_same_types(
     distinct = [name for name in total if name != UNASSIGNED]
     pairs = list(itertools.combinations(distinct, 2))
     # One request per pair: the decision model is sharpest when asked one thing at a time.
-    verdicts = await asyncio.gather(*(_relation(dataset, a, b, cache) for a, b in pairs))
+    verdicts = await asyncio.gather(*(_relation(dataset, a, b) for a, b in pairs))
 
     group = {name: name for name in distinct}  # union-find over names
 
@@ -438,7 +400,7 @@ async def merge_same_types(
     return {cluster: name if name == UNASSIGNED else root(name) for cluster, name in names.items()}, notes
 
 
-# --------------------------------- broad cell types (knowledge model and decision model)
+# ------------------------------------------------- broad cell types (knowledge model)
 
 class BroadTypes(BaseModel):
     broad_types: list[str]  # one per cell type name, in the order the names were listed
@@ -456,46 +418,26 @@ GROUPER = _knowledge_agent("Broad cell type grouper", (
 ), BroadTypes)
 
 
-async def broad_types(dataset: Dataset, names: list[str], cache: dict) -> tuple[dict[str, str], list[str]]:
-    """Group cell type names under their broad cell type.
+async def broad_types(dataset: Dataset, names: list[str]) -> dict[str, str] | None:
+    """Group cell type names under their broad cell type: name -> broad type, or None if no grouping came.
 
-    The knowledge model proposes a broad type for every name. The decision model checks each
-    proposal: it stands only if the name is the same type as the broad type, or a subtype or
-    state of it. A name without a confirmed broad type keeps its own name, so a wrong grouping
-    costs detail but never mislabels. Returns name -> broad type, and a note for each proposal
-    that was not confirmed.
+    The answers are matched to the names by position, so the count must agree. A broad type that
+    is also one of the names is written as that name.
     """
     listing = "\n".join(f"- {name}" for name in names)
-    proposed: list[str] = []
     for _ in range(MARKER_ANNOTATION_ATTEMPTS):
         answer = await _ask(GROUPER, f"Dataset: {dataset.context()}\nCell type names:\n{listing}", dataset)
-        answers = [" ".join(broad.split()) for broad in answer.broad_types] if answer else []
-        if answers and len(answers) == len(names) and all(answers):  # matched by position, so the count must agree
-            proposed = answers
-            break
-    if not proposed:
-        return {name: name for name in names}, ["no grouping was proposed, so the broad types are the granular types"]
-
-    # One spelling per name: a broad type that is also a granular name is written as that name.
-    spelling = {name.lower(): name for name in names}
-    proposed = [spelling.setdefault(broad.lower(), broad) for broad in proposed]
-    different = [(name, broad) for name, broad in zip(names, proposed) if broad != name]
-    # One request per pair: the decision model is sharpest when asked one thing at a time.
-    relations = await asyncio.gather(*(_relation(dataset, name, broad, cache) for name, broad in different))
-    groups = {name: name for name in names}
-    notes = []
-    for (name, broad), (level, probability) in zip(different, relations):
-        if level >= SUBTYPE:
-            groups[name] = broad
-        else:
-            notes.append(f'"{name}" not grouped under "{broad}" ({RELATIONS[level].lower()}, {probability:.2f})')
-    return groups, notes
+        proposed = [" ".join(broad.split()) for broad in answer.broad_types] if answer else []
+        if proposed and len(proposed) == len(names) and all(proposed):
+            spelling = {name.lower(): name for name in names}
+            return {name: spelling.setdefault(broad.lower(), broad) for name, broad in zip(names, proposed)}
+    return None
 
 
 # ------------------------------------------------------------------- report
 
 def _report_lines(work: dict, named: dict[str, NamedCluster], merged: dict[str, str], merge_notes: list[str],
-                  sizes: dict[str, int], groups: dict[str, str], group_notes: list[str]) -> list[str]:
+                  sizes: dict[str, int], groups: dict[str, str]) -> list[str]:
     clusters = work["clusters"]
     lines = [f"- Result: {work['cells']:,} cells in {len(clusters)} clusters at resolution {MARKER_RESOLUTION}, "
              f"{len(sizes)} cell types"]
@@ -512,7 +454,6 @@ def _report_lines(work: dict, named: dict[str, NamedCluster], merged: dict[str, 
         f"{broad} ({sum(parts.values()):,})" + ("" if list(parts) == [broad] else f" = {' + '.join(parts)}")
         for broad, parts in sorted(members.items(), key=lambda item: sum(item[1].values()), reverse=True))
     lines.append(f"- Broad cell types: the granular types grouped under their broad type, in `broad_cell_type`: {listed}")
-    lines.append("- Groupings not confirmed by the decision model: " + ("; ".join(group_notes) if group_notes else "none"))
     renamed = [f"cluster {cluster}: {name.first} to {name.cell_type}"
                for cluster, name in named.items() if name.cell_type != name.first]
     lines.append(f"- Names tested against the expression data: {sum(name.tested for name in named.values())} of "
@@ -536,7 +477,7 @@ async def run_clustering(dataset: Dataset, selection: Selection) -> tuple[list[s
         "resolution": MARKER_RESOLUTION, "method": MARKER_TEST_METHOD, "use_raw": MARKER_USE_RAW,
         "pval": MARKER_MAX_PVAL, "logfc": MARKER_MIN_LOGFC, "min_pct": MARKER_MIN_PCT, "top_n": MARKER_TOP_N,
     }, f"{name}.h5ad")
-    work_file = output.with_name(work_name)  # only carries the markers out of the container
+    work_file = output.with_name(work_name)  # only carries the markers and shares out of the container
     plot = output.with_name(f"umap_{name}.png")
     try:
         work = json.loads(work_file.read_text())
@@ -557,17 +498,17 @@ async def _name_and_label(dataset: Dataset, name: str, work: dict, plot: Path) -
     proposals = await propose_names(dataset, {cluster: info for cluster, info in clusters.items() if info["markers"]})
     if not proposals:
         raise RuntimeError("The knowledge model gave no usable name for any cluster.")
-    named, lookup_seconds = await tested_names(dataset, name, clusters, proposals)
+    named = await tested_names(dataset, clusters, work["shares"], proposals)
 
     cells = {cluster: info["cells"] for cluster, info in clusters.items()}
     names = {cluster: named[cluster].cell_type if cluster in named else UNASSIGNED for cluster in clusters}
-    cache: dict = {}
-    merged, merge_notes = await merge_same_types(dataset, names, cells, cache)
+    merged, merge_notes = await merge_same_types(dataset, names, cells)
     sizes = _type_sizes(merged, cells)
-    groups, group_notes = await broad_types(dataset, [cell_type for cell_type in sizes if cell_type != UNASSIGNED], cache)
-    groups[UNASSIGNED] = UNASSIGNED
+    granular = [cell_type for cell_type in sizes if cell_type != UNASSIGNED]
+    grouped = await broad_types(dataset, granular)
+    groups = {**(grouped or {cell_type: cell_type for cell_type in granular}), UNASSIGNED: UNASSIGNED}
 
-    _, label_seconds = await run_script(dataset, CELLTYPIST_IMAGE_NAME, LABEL_SCRIPT, {
+    _, seconds = await run_script(dataset, CELLTYPIST_IMAGE_NAME, LABEL_SCRIPT, {
         "annotated": f"/output/{name}.h5ad", "resolution": MARKER_RESOLUTION, "names": merged, "broad": groups,
         "plot_suffix": f"_{name}.png",
     }, plot.name)
@@ -580,12 +521,14 @@ async def _name_and_label(dataset: Dataset, name: str, work: dict, plot: Path) -
         caveats.append(f"{untested} cluster name(s) could not be tested against the expression data.")
     caveats.append("The broad cell types are groupings of the granular names, so an error in a granular name "
                    "carries into its broad type.")
+    if grouped is None:
+        caveats.append("No grouping into broad cell types was obtained, so the broad cell types are the granular types.")
     unnamed = sum(cell_type == UNASSIGNED for cell_type in merged.values())
     if unnamed:
         caveats.append(f"{unnamed} cluster(s) are '{UNASSIGNED}': they had no marker passing the filters, or the "
                        "model gave no usable name.")
-    summary = {"lines": _report_lines(work, named, merged, merge_notes, sizes, groups, group_notes), "caveats": caveats}
-    return summary, lookup_seconds + label_seconds
+    summary = {"lines": _report_lines(work, named, merged, merge_notes, sizes, groups), "caveats": caveats}
+    return summary, seconds
 
 
 CLUSTERING_TOOL = Tool(

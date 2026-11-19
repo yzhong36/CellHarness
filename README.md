@@ -9,7 +9,7 @@ An agentic workflow for cell type annotation of single-cell data. You describe y
 3. **Annotation.** Each dataset is annotated by:
    - **CellTypist**, with the model chosen from its catalog.
    - **panhumanpy** (Pan-human Azimuth).
-   - **Clustering-based naming**: clusters are named from their marker genes by a language model. Each name is then tested against the data: the model names the cell type most easily mistaken for it and the genes that tell the two apart, the expression of those genes is looked up in the cluster, and a decision model gives the verdict. The names are the granular cell types, and they are grouped into broad cell types.
+   - **Clustering-based naming**: clusters are named from their marker genes by a language model. Each name is then tested against the data: the model names the cell type most easily mistaken for it and the genes that tell the two apart, then reads how many cells express those genes in the cluster and outside it, and keeps the name or takes the other one. Names of the same cell type are merged; these are the granular cell types, and they are grouped into broad cell types.
 4. **Report.** A Markdown report lists what ran, why, the caveats, and the results.
 
 ## Requirements

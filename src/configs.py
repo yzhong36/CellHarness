@@ -23,7 +23,7 @@ ORCHESTRATION_MODEL_REASONING_LEVEL = 'max'
 BASE_MODEL_NAME = 'qwen3.8-27b'
 BASE_MODEL_REASONING_LEVEL = 'high'
 
-# Knowledge model: names each cluster from its marker genes, and sets up and reads the test of each name
+# Knowledge model: names each cluster from its marker genes, tests each name against the data, and groups the names
 KNOWLEDGE_MODEL_NAME = 'glm-5.3-flash'
 KNOWLEDGE_MODEL_REASONING_LEVEL = 'high'
 # 0 is the lowest setting: names repeat more often between runs, though not always
@@ -66,10 +66,6 @@ MARKER_TOP_N = 30
 
 # Times the knowledge model is asked before a cluster is left unassigned
 MARKER_ANNOTATION_ATTEMPTS = 3
-
-# Test of cluster names against the expression data: the cluster takes the name of the alternative cell
-# type when the probability that the expression supports its own name is below this
-MARKER_MIN_SUPPORT = 0.5
 
 # Two names are merged only if "the same cell type" is more likely than not
 MARKER_MERGE_MIN_PROBABILITY = 0.5

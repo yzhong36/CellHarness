@@ -20,7 +20,7 @@ from intake import DatasetRequest, check_requests, unsupported_context  # noqa: 
 from query_context_types import Dataset  # noqa: E402
 from annotation import plan_dataset  # noqa: E402
 from clustering_based import (  # noqa: E402
-    ClusterName, NameTest, broad_types, grounded_names, merge_same_types, name_support, propose_test,
+    ClusterName, NameTest, broad_types, grounded_names, merge_same_types, propose_test, supports_name,
 )
 
 
@@ -135,7 +135,7 @@ def check_clustering_helpers() -> int:
 async def check_merging() -> int:
     names = {str(index): name for index, name in enumerate(MERGE_NAMES)}
     cells = {cluster: 100 - int(cluster) for cluster in names}  # earlier names cover more cells, so they are kept
-    merged, notes = await merge_same_types(dataset("human", "skin", "healthy"), names, cells, {})
+    merged, notes = await merge_same_types(dataset("human", "skin", "healthy"), names, cells)
     together = {(kept, name) for cluster, name in names.items() if (kept := merged[cluster]) != name}
     ok = together == MERGE_EXPECTED
     print(f"{'ok  ' if ok else 'FAIL'} merged {sorted(together)}; expected {sorted(MERGE_EXPECTED)}")
@@ -153,14 +153,12 @@ GROUP_ALONE = ["fibroblast", "melanocyte", "T cell", "adipocyte"]
 
 
 async def check_grouping() -> int:
-    groups, notes = await broad_types(dataset("human", "skin", "healthy"), GROUP_NAMES, {})
+    groups = await broad_types(dataset("human", "skin", "healthy"), GROUP_NAMES) or {name: name for name in GROUP_NAMES}
     together = all(len({groups[name] for name in names}) == 1 for names in GROUP_TOGETHER)
     separate = len({groups[names[0]] for names in GROUP_TOGETHER} | {groups[name] for name in GROUP_ALONE}) == len(GROUP_TOGETHER) + len(GROUP_ALONE)
     alone = all(groups[name] == name for name in GROUP_ALONE)
     ok = together and separate and alone
     print(f"{'ok  ' if ok else 'FAIL'} broad types: {groups}")
-    for note in notes:
-        print(f"       {note}")
     return int(not ok)
 
 
@@ -190,10 +188,11 @@ async def check_lookup() -> int:
     print(f"{'ok  ' if ok else 'FAIL'} a test is proposed for 'T cell': against "
           f"'{test.alternative if test else None}', {test.expected if test else []} vs {test.alternative_expected if test else []}")
     for tissue, name, case, shares, supported in LOOKUPS:
-        value = await name_support(dataset("human", tissue, "healthy"), name, case, shares)
-        ok = (value >= 0.5) == supported
+        verdict = await supports_name(dataset("human", tissue, "healthy"), name, case, shares)
+        ok = verdict is supported
         failures += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} support {value:.2f} for '{name}' over '{case.alternative}'; "
+        print(f"{'ok  ' if ok else 'FAIL'} '{name}' over '{case.alternative}': "
+              f"{'no answer' if verdict is None else 'supported' if verdict else 'not supported'}; "
               f"expected {'supported' if supported else 'not supported'}")
     return failures
 
@@ -207,9 +206,9 @@ async def main() -> int:
     failures += check_clustering_helpers()
     print("\n== same-cell-type merging (decision model)")
     failures += await check_merging()
-    print("\n== grouping into broad cell types (knowledge model and decision model)")
+    print("\n== grouping into broad cell types (knowledge model)")
     failures += await check_grouping()
-    print("\n== names tested against the expression data (knowledge model and decision model)")
+    print("\n== names tested against the expression data (knowledge model)")
     failures += await check_lookup()
     print("\n== context supported by the user's messages (decision model)")
     failures += await check_context()
