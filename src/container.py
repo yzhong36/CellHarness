@@ -11,10 +11,16 @@ import selectors
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
+
+from .configs import IMAGE_DIR
+from .utils import log
+
+_pull_lock = threading.Lock()  # one image pull at a time; runs that need the image wait for it
 
 
 @dataclass
@@ -67,15 +73,25 @@ class DockerExecutor:
         self.client.ping()
         self.image = image
         self.options = options or ExecutionOptions()
+        # Rootless Docker maps the container's root user to the host user.
+        security = self.client.info().get("SecurityOptions") or []
+        self.rootless = any("rootless" in option for option in security)
+        docker_image(self.client, image)
 
     def execute(self, code: str, timeout: int | None = None) -> ExecutionResult:
         from requests.exceptions import ConnectionError, ReadTimeout
 
+        run_options = dict(self.options.docker_options)
+        if hasattr(os, "getuid"):
+            # Run as the host user: the image's own user may not write to the mounted output folder, and
+            # files written there should belong to the host user. That uid has no home in the image.
+            run_options.setdefault("user", "0:0" if self.rootless else f"{os.getuid()}:{os.getgid()}")
+            run_options.setdefault("environment", {"HOME": "/tmp"})
         container = self.client.containers.run(
             self.image,
             command=[self.options.python_executable, "-c", code],
             detach=True,
-            **self.options.docker_options,
+            **run_options,
         )
         try:
             timed_out = False
@@ -106,13 +122,61 @@ class DockerExecutor:
             container.remove(force=True)
 
 
+def docker_image(client: Any, image: str) -> None:
+    """Pull a Docker image unless Docker already has it. Docker keeps it in its own image store."""
+    from docker.errors import ImageNotFound
+
+    with _pull_lock:
+        try:
+            client.images.get(image)
+        except ImageNotFound:
+            log(f"Pulling container image {image} (this can take several minutes)")
+            client.images.pull(image)
+
+
+def apptainer_image(image: str) -> str:
+    """A .sif file for an image: the image itself if it is a file, otherwise a Docker image pulled once into IMAGE_DIR."""
+    if os.path.isfile(image):
+        return image
+    if image.endswith(".sif"):
+        raise FileNotFoundError(f"Apptainer image not found: {image}")
+    source = image.removeprefix("docker://")
+    target = Path(IMAGE_DIR).expanduser() / f"{source.replace('/', '_').replace(':', '_')}.sif"
+    with _pull_lock:
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            partial = target.with_name(f"{target.name}.{os.getpid()}.part")  # a pull that fails leaves no image
+            log(f"Pulling container image {source} into {target} (this can take several minutes)")
+            try:
+                # Without the cache, only the .sif file stays: the layers are downloaded to a temporary folder
+                # ($APPTAINER_TMPDIR, by default /tmp) and removed once the file is built.
+                subprocess.run(["apptainer", "pull", "--force", "--disable-cache", str(partial), f"docker://{source}"],
+                               check=True, capture_output=True, text=True)
+            except subprocess.CalledProcessError as exc:
+                partial.unlink(missing_ok=True)
+                raise RuntimeError(f"apptainer pull of {source} failed: {exc.stderr.strip()[-1500:]}") from None
+            os.replace(partial, target)
+    return str(target)
+
+
+def pull_image(runtime: str, image: str) -> str:
+    """Make an image ready to run, pulling it if needed. Returns where it is kept."""
+    if runtime == "apptainer":
+        path = apptainer_image(image)
+        return f"{path} ({os.path.getsize(path) / 1e6:,.0f} MB)"
+    if runtime == "docker":
+        import docker
+
+        docker_image(docker.from_env(), image)
+        return f"{image}, in Docker's image store"
+    raise ValueError(f"Unknown runtime: {runtime}")
+
+
 class ApptainerExecutor:
     def __init__(self, image: str, options: ExecutionOptions | None = None):
         if not shutil.which("apptainer"):
             raise RuntimeError("Apptainer is not installed")
-        if not os.path.isfile(image):
-            raise FileNotFoundError(f"Apptainer image not found: {image}")
-        self.image = image
+        self.image = apptainer_image(image)
         self.options = options or ExecutionOptions()
 
     def execute(self, code: str, timeout: int | None = None) -> ExecutionResult:

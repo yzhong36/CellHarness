@@ -1,13 +1,19 @@
 import os
+import shutil
 
 # ----------------------------------------------------------------------------
-# API access
+# API access, from environment variables. The two endpoints may be the same.
 # ----------------------------------------------------------------------------
-API_URL = 'https://reallms.rescloud.iu.edu/direct/v1'
-DECISION_API_URL = 'https://reallms.rescloud.iu.edu/direct/v1/systemone'
+# LLM endpoint, OpenAI-compatible: the orchestration, base and knowledge models. The key is required.
+LLM_API_KEY = os.environ.get('CELLHARNESS_LLM_API_KEY', '')
+LLM_API_URL = os.environ.get('CELLHARNESS_LLM_API_URL', 'https://reallms.rescloud.iu.edu/direct/v1')
 
-API_KEY = '***REMOVED***'
-API_TRACE_KEY = '***REMOVED***'
+# Decision model endpoint: the full URL that takes decision requests. The key is required.
+DECISION_API_KEY = os.environ.get('CELLHARNESS_DECISION_API_KEY', '')
+DECISION_API_URL = os.environ.get('CELLHARNESS_DECISION_API_URL', 'https://reallms.rescloud.iu.edu/direct/v1/systemone')
+
+# OpenAI key for exporting traces to the OpenAI dashboard: used only with `cellharness --trace`
+API_TRACE_KEY = os.environ.get('OPENAI_API_KEY', '')
 
 # Parallel requests the API key allows, across all models
 MAX_CONCURRENT_REQUESTS = 4
@@ -73,9 +79,20 @@ MARKER_MERGE_MIN_PROBABILITY = 0.5
 # ----------------------------------------------------------------------------
 # Containers
 # ----------------------------------------------------------------------------
-CONTAINER_RUNTIME = 'apptainer'
-CELLTYPIST_IMAGE_NAME = '/N/project/SpatialML/LLM/agentic_workflow/CellHarness/docker_repo/CellTypist/reference_mapping_tools_single_cells_celltypist-latest.sif'
-PANHUMANPY_IMAGE_NAME = '/N/project/SpatialML/LLM/agentic_workflow/CellHarness/docker_repo/panhumanpy/reference_mapping_tools_single_cells_panhumanpy-latest.sif'
+# 'apptainer' or 'docker': CELLHARNESS_CONTAINER_RUNTIME, else whichever is installed (Apptainer first)
+CONTAINER_RUNTIME = (os.environ.get('CELLHARNESS_CONTAINER_RUNTIME', '').strip().lower()
+                     or next((runtime for runtime in ('apptainer', 'docker') if shutil.which(runtime)), ''))
+
+# Docker Hub images, pulled by `cellharness pull` or else on first use. Either variable may instead name
+# another image or, for Apptainer, a .sif file already on disk.
+CELLTYPIST_IMAGE_NAME = os.environ.get('CELLHARNESS_CELLTYPIST_IMAGE',
+                                       'tinywind1997/reference_mapping_tools_single_cells:celltypist-1.7.1')
+PANHUMANPY_IMAGE_NAME = os.environ.get('CELLHARNESS_PANHUMANPY_IMAGE',
+                                       'tinywind1997/reference_mapping_tools_single_cells:panhumanpy-1.0.0')
+
+# Folder for the .sif files Apptainer pulls: CELLHARNESS_IMAGE_DIR, else $XDG_CACHE_HOME/cellharness, else ~/.cache/cellharness
+IMAGE_DIR = os.environ.get('CELLHARNESS_IMAGE_DIR') or os.path.join(
+    os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'cellharness')
 
 # Containers running at once: one per CPU this process may use, at most 16 (more than the
 # CPUs only splits them, and far more makes API calls time out). Then the time limit for each run.

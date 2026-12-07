@@ -18,8 +18,8 @@ from agents import (
 )
 from openai.types.shared import Reasoning
 
-from configs import API_URL, API_KEY, API_TRACE_KEY, ORCHESTRATION_MODEL_NAME, ORCHESTRATION_MODEL_REASONING_LEVEL
-from utils import tool_error_handler
+from .configs import LLM_API_URL, LLM_API_KEY, API_TRACE_KEY, ORCHESTRATION_MODEL_NAME, ORCHESTRATION_MODEL_REASONING_LEVEL
+from .utils import tool_error_handler
 
 async def _run_command(command: str, timeout_ms: Optional[int], output_limit: dict) -> dict:
     """Run one non-interactive command, retaining partial output on timeout."""
@@ -134,10 +134,11 @@ async def prompt_for_approval(interruption):
     return answer.strip().lower() in {"y", "yes"}
 
 async def main():
-    client = AsyncOpenAI(base_url=API_URL, api_key=API_KEY)
+    client = AsyncOpenAI(base_url=LLM_API_URL, api_key=LLM_API_KEY)
     set_default_openai_client(client=client, use_for_tracing=False)
-    set_tracing_disabled(disabled=False)
-    set_tracing_export_api_key(API_TRACE_KEY)
+    if API_TRACE_KEY:
+        set_tracing_export_api_key(API_TRACE_KEY)
+    set_tracing_disabled(disabled=not API_TRACE_KEY)
 
     agent = Agent(
         name="Shell Agent",

@@ -1,4 +1,4 @@
-"""Checks against the live models. Run: python tests/live_checks.py
+"""Checks against the live models. Run, with the package installed: python tests/live_checks.py
 
 These call the real endpoint, so results can shift when a model or the
 CellTypist catalog changes. A failure means: look at the case, not necessarily a bug.
@@ -9,17 +9,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from agents import set_default_openai_client, set_tracing_disabled
+from openai import AsyncOpenAI
 
-from agents import set_default_openai_client, set_tracing_disabled  # noqa: E402
-from openai import AsyncOpenAI  # noqa: E402
+from cellharness.configs import DECISION_API_KEY, LLM_API_KEY, LLM_API_URL
 
-from configs import API_KEY, API_URL  # noqa: E402
-
-from intake import DatasetRequest, check_requests, unsupported_context  # noqa: E402
-from query_context_types import Dataset  # noqa: E402
-from annotation import plan_dataset  # noqa: E402
-from clustering_based import (  # noqa: E402
+from cellharness.intake import DatasetRequest, check_requests, unsupported_context
+from cellharness.query_context_types import Dataset
+from cellharness.annotation import plan_dataset
+from cellharness.clustering_based import (
     ClusterName, NameTest, broad_types, grounded_names, merge_same_types, propose_test, supports_name,
 )
 
@@ -198,8 +196,11 @@ async def check_lookup() -> int:
 
 
 async def main() -> int:
+    if not (LLM_API_KEY and DECISION_API_KEY):
+        print("Set both keys first: export CELLHARNESS_LLM_API_KEY=<key> CELLHARNESS_DECISION_API_KEY=<key>")
+        return 1
     set_tracing_disabled(True)  # checks leave no trace
-    set_default_openai_client(AsyncOpenAI(base_url=API_URL, api_key=API_KEY), use_for_tracing=False)
+    set_default_openai_client(AsyncOpenAI(base_url=LLM_API_URL, api_key=LLM_API_KEY), use_for_tracing=False)
     print("== path and field checks (no model)")
     failures = check_paths()
     print("\n== clustering helpers (no model)")

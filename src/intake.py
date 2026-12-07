@@ -20,17 +20,17 @@ from agents.agent import ToolsToFinalOutputResult
 from openai.types.shared import Reasoning
 from pydantic import BaseModel
 
-from configs import (
+from .configs import (
     CONTEXT_SUPPORT_THRESHOLD,
     MAX_LISTED_FILES,
     ORCHESTRATION_MODEL_NAME,
     ORCHESTRATION_MODEL_REASONING_LEVEL,
 )
-from annotation import expected_outputs, plan_dataset
-from decision import decide, noul
-from query_context_types import Dataset, Query
-from reference_based import Selection
-from utils import tool_error_handler
+from .annotation import expected_outputs, plan_dataset
+from .decision import decide, noul
+from .query_context_types import Dataset, Query
+from .reference_based import Selection
+from .utils import tool_error_handler
 
 CONTEXT_FIELDS = {"species": "species", "tissue": "tissue", "health_state": "health or disease state"}
 

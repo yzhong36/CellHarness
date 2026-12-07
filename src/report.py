@@ -3,7 +3,7 @@
 import time
 from pathlib import Path
 
-from reference_based import DatasetResult, ToolRun
+from .reference_based import DatasetResult, ToolRun
 
 NOTE = (
     "Reference-based tools give every cell the closest label in their reference, so cell types that a "

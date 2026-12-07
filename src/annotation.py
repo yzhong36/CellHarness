@@ -3,11 +3,11 @@
 import asyncio
 from pathlib import Path
 
-from clustering_based import CLUSTERING_TOOL
-from query_context_types import Dataset, Query
-from reference_based import REFERENCE_TOOLS, DatasetResult, Selection, Tool, ToolRun, explain, select
-from report import render_report, write_reports
-from utils import log
+from .clustering_based import CLUSTERING_TOOL
+from .query_context_types import Dataset, Query
+from .reference_based import REFERENCE_TOOLS, DatasetResult, Selection, Tool, ToolRun, explain, select
+from .report import render_report, write_reports
+from .utils import log
 
 # Every annotation method, in the order it appears in plans and reports.
 TOOLS = REFERENCE_TOOLS + [CLUSTERING_TOOL]

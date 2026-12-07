@@ -11,7 +11,7 @@ import asyncio
 import httpx
 from agents import custom_span
 
-from configs import API_KEY, DECISION_API_URL, DECISION_MODEL_NAME, MAX_CONCURRENT_REQUESTS
+from .configs import DECISION_API_KEY, DECISION_API_URL, DECISION_MODEL_NAME, MAX_CONCURRENT_REQUESTS
 
 MAX_QUESTIONS_PER_REQUEST = 64
 _ATTEMPTS = 6
@@ -88,7 +88,7 @@ async def decide(state: str, questions: dict[str, dict]) -> dict[str, dict]:
     """Ask every question about one state. Answers are keyed like the questions."""
     keys = list(questions)
     batches = [keys[i:i + MAX_QUESTIONS_PER_REQUEST] for i in range(0, len(keys), MAX_QUESTIONS_PER_REQUEST)]
-    headers = {"Authorization": f"Bearer {API_KEY}"}
+    headers = {"Authorization": f"Bearer {DECISION_API_KEY}"}
     async with httpx.AsyncClient(headers=headers, timeout=120) as client:
         results = await asyncio.gather(
             *(_traced_post(client, state, {key: questions[key] for key in batch}) for batch in batches)

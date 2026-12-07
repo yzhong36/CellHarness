@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cellharness"
+version = "0.1.0"
+description = "An agentic workflow for cell type annotation of single-cell data"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Yu Zhong" }]
+requires-python = ">=3.10"
+dependencies = [
+    "openai-agents>=0.24",
+    "openai",
+    "httpx>=0.27",
+    "pydantic>=2",
+    "docker>=7",
+]
+
+[project.urls]
+Repository = "https://github.com/yzhong36/CellHarness"
+
+[project.scripts]
+cellharness = "cellharness.main:run"
+
+[tool.setuptools]
+# The modules live directly in src/ and install as the package `cellharness`.
+packages = ["cellharness"]
+package-dir = { cellharness = "src" }

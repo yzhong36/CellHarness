@@ -28,7 +28,7 @@ from openai import APIError
 from openai.types.shared import Reasoning
 from pydantic import BaseModel
 
-from configs import (
+from .configs import (
     CELLTYPIST_IMAGE_NAME,
     KNOWLEDGE_MODEL_NAME,
     KNOWLEDGE_MODEL_REASONING_LEVEL,
@@ -43,10 +43,10 @@ from configs import (
     MARKER_TOP_N,
     MARKER_USE_RAW,
 )
-from decision import api_slots, decide, score, top_level
-from query_context_types import Dataset
-from reference_based import Selection, Tool, discard, run_script
-from utils import log
+from .decision import api_slots, decide, score, top_level
+from .query_context_types import Dataset
+from .reference_based import Selection, Tool, discard, run_script
+from .utils import log
 
 UNASSIGNED = "unassigned"
 

@@ -14,17 +14,17 @@ candidates, and a function that runs it, then add it to REFERENCE_TOOLS.
 import asyncio
 import contextlib
 import json
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable, Literal
 
+import httpx
 from agents import Agent, ModelSettings, Runner, custom_span
 from openai.types.shared import Reasoning
 from pydantic import BaseModel
 
-from configs import (
+from .configs import (
     BASE_MODEL_NAME,
     BASE_MODEL_REASONING_LEVEL,
     CELLTYPIST_CATALOG_URL,
@@ -35,10 +35,10 @@ from configs import (
     MAX_CONCURRENT_CONTAINERS,
     PANHUMANPY_IMAGE_NAME,
 )
-from container import run_container
-from decision import api_slots, choice, decide, score, top_level
-from query_context_types import Dataset
-from utils import log
+from .container import run_container
+from .decision import api_slots, choice, decide, score, top_level
+from .query_context_types import Dataset
+from .utils import log
 
 Verdict = Literal["not_suitable", "suitable_with_caveats", "suitable"]
 
@@ -153,10 +153,11 @@ _catalog_lock = asyncio.Lock()
 
 
 def _fetch_catalog() -> dict[str, str]:
-    raw = subprocess.check_output(
-        ["curl", "-fsSL", "--retry", "2", "--max-time", "60", CELLTYPIST_CATALOG_URL], text=True
-    )
-    return {model["filename"]: model["details"] for model in json.loads(raw)["models"]}
+    transport = httpx.HTTPTransport(retries=2)
+    with httpx.Client(transport=transport, timeout=60, follow_redirects=True) as client:
+        response = client.get(CELLTYPIST_CATALOG_URL)
+        response.raise_for_status()
+    return {model["filename"]: model["details"] for model in response.json()["models"]}
 
 
 async def celltypist_catalog() -> dict[str, str]:
