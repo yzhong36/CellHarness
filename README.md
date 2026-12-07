@@ -4,8 +4,7 @@
 
 CellHarness is an agentic workflow for cell type annotation of single-cell data. You describe your `.h5ad` files in a chat, CellHarness proposes a plan, and after you confirm it annotates each dataset with three methods and writes a report.
 
-## How it works
-
+**How it works**:
 1. **Input.** An agent finds your files, checks that the species, tissue, and health or disease state are stated, and asks you about anything missing.
 2. **Annotation.** Each dataset is annotated by:
    - Reference-based:
