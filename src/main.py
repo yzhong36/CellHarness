@@ -19,8 +19,8 @@ from openai import APIError, AsyncOpenAI
 from . import __version__
 from .annotation import annotate
 from .configs import (
-    API_TRACE_KEY, CELLTYPIST_IMAGE_NAME, CONTAINER_RUNTIME, DECISION_API_KEY, LLM_API_KEY, LLM_API_URL,
-    MAX_CONCURRENT_REQUESTS, MAX_INTAKE_TURNS, PANHUMANPY_IMAGE_NAME,
+    API_TRACE_KEY, CELLTYPIST_IMAGE_NAME, CONTAINER_RUNTIME, DECISION_API_KEY, DECISION_API_URL, LLM_API_KEY,
+    LLM_API_URL, MAX_CONCURRENT_REQUESTS, MAX_INTAKE_TURNS, PANHUMANPY_IMAGE_NAME,
 )
 from .container import pull_image
 from .intake import IntakeState, describe_query, get_intake_agent
@@ -118,8 +118,13 @@ async def chat(agent, state, session):
 def setup_problems(session: bool = True, tracing: bool = False) -> list[str]:
     """What must be fixed first: the API keys (for a session only) and a container runtime."""
     problems = []
+    if session and not LLM_API_URL:
+        problems.append("No URL for the LLM endpoint. Set it with: export CELLHARNESS_LLM_API_URL=<endpoint URL>")
     if session and not LLM_API_KEY:
         problems.append("No API key for the LLM endpoint. Set it with: export CELLHARNESS_LLM_API_KEY=<your key>")
+    if session and not DECISION_API_URL:
+        problems.append("No URL for the decision model endpoint. "
+                        "Set it with: export CELLHARNESS_DECISION_API_URL=<endpoint URL>")
     if session and not DECISION_API_KEY:
         problems.append("No API key for the decision model endpoint. "
                         "Set it with: export CELLHARNESS_DECISION_API_KEY=<your key>")

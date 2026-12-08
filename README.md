@@ -4,6 +4,8 @@
 
 CellHarness is an agentic workflow for cell type annotation of single-cell data. You describe your `.h5ad` files in a chat, CellHarness proposes a plan, and after you confirm it annotates each dataset with three methods and writes a report.
 
+**NOTE**: If you are a member of the IU community, you can request API keys through the [REALLMS service](https://servicenow.iu.edu/kb?id=kb_article_view&sysparm_article=KB0026671) and use them free of charge on your own datasets (see [models](#models)). You can also use your own OpenAI-compatible LLM endpoint and a decision model endpoint with the same API; then set the models too.
+
 **How it works**:
 1. **Input.** An agent finds your files, checks that the species, tissue, and health or disease state are stated, and asks you about anything missing.
 2. **Annotation.** Each dataset is annotated by:
@@ -31,15 +33,17 @@ or, from a copy of this repository, `pip install .` (`pip install -e .` to work 
 ### Core settings
 | Variable | Default | Purpose |
 |---|---|---|
-| `CELLHARNESS_LLM_API_URL` | `https://reallms.rescloud.iu.edu/direct/v1` | The LLM endpoint (OpenAI-compatible base URL). |
-| `CELLHARNESS_DECISION_API_URL` | `https://reallms.rescloud.iu.edu/direct/v1/systemone` | The decision model endpoint (full URL). |
+| `CELLHARNESS_LLM_API_URL` | required | The LLM endpoint (OpenAI-compatible base URL). |
+| `CELLHARNESS_DECISION_API_URL` | required | The decision model endpoint (full URL). |
 | `CELLHARNESS_LLM_API_KEY` | required | The LLM API key. |
 | `CELLHARNESS_DECISION_API_KEY` | required | The decision model API key. |
 | `CELLHARNESS_CONTAINER_RUNTIME` | `apptainer` if installed, else `docker` | Which runtime runs the tools: `apptainer` or `docker`. Set it only if both are installed and you want Docker. |
 
-Set the two API keys in your shell, and add the lines to `~/.bashrc` or `~/.zshrc` to keep them. If one endpoint serves both, the keys are the same.
+Set the environment variables in your shell, or add the lines to `~/.bashrc` or `~/.zshrc` to keep them permanently. If one endpoint serves both, the keys are the same.
 
 ```bash
+export CELLHARNESS_LLM_API_URL=<your LLM endpoint URL>
+export CELLHARNESS_DECISION_API_URL=<your decision model endpoint URL>
 export CELLHARNESS_LLM_API_KEY=<your LLM endpoint key>
 export CELLHARNESS_DECISION_API_KEY=<your decision model endpoint key>
 ```
@@ -50,7 +54,27 @@ export CELLHARNESS_DECISION_API_KEY=<your decision model endpoint key>
 | `CELLHARNESS_IMAGE_DIR` | `~/.cache/cellharness` | Where Apptainer saves the images it pulls. Not used with Docker. |
 | `OPENAI_API_KEY` | not set | Needed only for `cellharness --trace` to enable session tracing via the [OpenAI Traces dashboard](https://platform.openai.com/traces). Without `--trace`, nothing is traced. |
 
-The model names, the clustering resolution, and the marker filters are set in `src/configs.py`; install with `pip install -e .` to change them.
+### Models
+The default models are served by Indiana University's endpoints through the [REALLMS service](https://servicenow.iu.edu/kb?id=kb_article_view&sysparm_article=KB0026671). To use them, set:
+
+```bash
+export CELLHARNESS_LLM_API_URL=https://reallms.rescloud.iu.edu/direct/v1
+export CELLHARNESS_DECISION_API_URL=https://reallms.rescloud.iu.edu/direct/v1/systemone
+```
+
+With your own endpoints, set each model to one that your endpoint serves, and its reasoning level to one that model accepts, such as `low`, `medium`, or `high`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CELLHARNESS_ORCHESTRATION_MODEL` | `qwen3.8-27b` | Runs the session with you: finds your files, collects the dataset details, reviews the plan, and starts the annotation. |
+| `CELLHARNESS_ORCHESTRATION_REASONING` | `max` | Its reasoning level. |
+| `CELLHARNESS_BASE_MODEL` | `qwen3.8-27b` | Explains why each reference was chosen, with caveats. |
+| `CELLHARNESS_BASE_REASONING` | `high` | Its reasoning level. |
+| `CELLHARNESS_KNOWLEDGE_MODEL` | `glm-5.3-flash` | Names the clusters, checks the names against the data, and groups them into broad cell types. |
+| `CELLHARNESS_KNOWLEDGE_REASONING` | `high` | Its reasoning level. |
+| `CELLHARNESS_DECISION_MODEL` | `clef` | Picks the references, checks the context you gave, and merges clusters of the same cell type. |
+
+The clustering resolution and the marker filters are set in `src/configs.py`; install with `pip install -e .` to change them.
 
 ### Container images
 Sanity check that the runtime is installed and working:

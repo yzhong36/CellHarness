@@ -4,13 +4,13 @@ import shutil
 # ----------------------------------------------------------------------------
 # API access, from environment variables. The two endpoints may be the same.
 # ----------------------------------------------------------------------------
-# LLM endpoint, OpenAI-compatible: the orchestration, base and knowledge models. The key is required.
+# LLM endpoint, OpenAI-compatible: the orchestration, base and knowledge models. URL and key are required.
+LLM_API_URL = os.environ.get('CELLHARNESS_LLM_API_URL', '')
 LLM_API_KEY = os.environ.get('CELLHARNESS_LLM_API_KEY', '')
-LLM_API_URL = os.environ.get('CELLHARNESS_LLM_API_URL', 'https://reallms.rescloud.iu.edu/direct/v1')
 
-# Decision model endpoint: the full URL that takes decision requests. The key is required.
+# Decision model endpoint: the full URL that takes decision requests. URL and key are required.
+DECISION_API_URL = os.environ.get('CELLHARNESS_DECISION_API_URL', '')
 DECISION_API_KEY = os.environ.get('CELLHARNESS_DECISION_API_KEY', '')
-DECISION_API_URL = os.environ.get('CELLHARNESS_DECISION_API_URL', 'https://reallms.rescloud.iu.edu/direct/v1/systemone')
 
 # OpenAI key for exporting traces to the OpenAI dashboard: used only with `cellharness --trace`
 API_TRACE_KEY = os.environ.get('OPENAI_API_KEY', '')
@@ -19,24 +19,24 @@ API_TRACE_KEY = os.environ.get('OPENAI_API_KEY', '')
 MAX_CONCURRENT_REQUESTS = 4
 
 # ----------------------------------------------------------------------------
-# Models
+# Models, from environment variables. The defaults are models served by Indiana University's endpoints.
 # ----------------------------------------------------------------------------
 # Orchestration model: runs the intake conversation with the user
-ORCHESTRATION_MODEL_NAME = 'qwen3.8-27b'
-ORCHESTRATION_MODEL_REASONING_LEVEL = 'max'
+ORCHESTRATION_MODEL_NAME = os.environ.get('CELLHARNESS_ORCHESTRATION_MODEL', 'qwen3.8-27b')
+ORCHESTRATION_MODEL_REASONING_LEVEL = os.environ.get('CELLHARNESS_ORCHESTRATION_REASONING', 'max')
 
 # Base model: writes the rationale and caveats for each selected reference
-BASE_MODEL_NAME = 'qwen3.8-27b'
-BASE_MODEL_REASONING_LEVEL = 'high'
+BASE_MODEL_NAME = os.environ.get('CELLHARNESS_BASE_MODEL', 'qwen3.8-27b')
+BASE_MODEL_REASONING_LEVEL = os.environ.get('CELLHARNESS_BASE_REASONING', 'high')
 
 # Knowledge model: names each cluster from its marker genes, tests each name against the data, and groups the names
-KNOWLEDGE_MODEL_NAME = 'glm-5.3-flash'
-KNOWLEDGE_MODEL_REASONING_LEVEL = 'high'
+KNOWLEDGE_MODEL_NAME = os.environ.get('CELLHARNESS_KNOWLEDGE_MODEL', 'glm-5.3-flash')
+KNOWLEDGE_MODEL_REASONING_LEVEL = os.environ.get('CELLHARNESS_KNOWLEDGE_REASONING', 'high')
 # 0 is the lowest setting: names repeat more often between runs, though not always
 KNOWLEDGE_MODEL_TEMPERATURE = 0
 
 # Decision model: returns probabilities for yes/no, choice and score questions
-DECISION_MODEL_NAME = 'clef'
+DECISION_MODEL_NAME = os.environ.get('CELLHARNESS_DECISION_MODEL', 'clef')
 
 # ----------------------------------------------------------------------------
 # Intake

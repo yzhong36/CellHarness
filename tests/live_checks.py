@@ -12,7 +12,7 @@ from pathlib import Path
 from agents import set_default_openai_client, set_tracing_disabled
 from openai import AsyncOpenAI
 
-from cellharness.configs import DECISION_API_KEY, LLM_API_KEY, LLM_API_URL
+from cellharness.configs import DECISION_API_KEY, DECISION_API_URL, LLM_API_KEY, LLM_API_URL
 
 from cellharness.intake import DatasetRequest, check_requests, unsupported_context
 from cellharness.query_context_types import Dataset
@@ -196,8 +196,9 @@ async def check_lookup() -> int:
 
 
 async def main() -> int:
-    if not (LLM_API_KEY and DECISION_API_KEY):
-        print("Set both keys first: export CELLHARNESS_LLM_API_KEY=<key> CELLHARNESS_DECISION_API_KEY=<key>")
+    if not (LLM_API_URL and LLM_API_KEY and DECISION_API_URL and DECISION_API_KEY):
+        print("Set both endpoints first: CELLHARNESS_LLM_API_URL, CELLHARNESS_LLM_API_KEY, "
+              "CELLHARNESS_DECISION_API_URL and CELLHARNESS_DECISION_API_KEY")
         return 1
     set_tracing_disabled(True)  # checks leave no trace
     set_default_openai_client(AsyncOpenAI(base_url=LLM_API_URL, api_key=LLM_API_KEY), use_for_tracing=False)
