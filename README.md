@@ -16,7 +16,7 @@ CellHarness is an agentic workflow for cell type annotation of single-cell data.
 ## Requirements
 
 - Python 3.10 or later.
-- [Docker](https://docs.docker.com/get-docker/) or [Apptainer](https://apptainer.org/docs/admin/main/installation.html), to run the annotation tools. **NOTE:** If you are running on a machine with root access, Docker is easier to install and use. If you are on a HPC cluster, Apptainer is usually available as a module.
+- A container runtime to run the annotation tools: [Docker](https://docs.docker.com/get-docker/) or [Apptainer](https://apptainer.org/docs/admin/main/installation.html). **NOTE**: On a laptop or workstation, Docker is the easier choice. On an HPC cluster, where Docker is usually not allowed, use Apptainer, which is often available as a module (`module load apptainer`).
 - API keys for two endpoints, which may be the same one: an OpenAI-compatible LLM endpoint that serves the generative models, and a decision model endpoint whose model returns probabilities for yes/no, choice, and score questions.
 
 ## Installation
@@ -35,7 +35,7 @@ or, from a copy of this repository, `pip install .` (`pip install -e .` to work 
 | `CELLHARNESS_DECISION_API_URL` | `https://reallms.rescloud.iu.edu/direct/v1/systemone` | The decision model endpoint (full URL). |
 | `CELLHARNESS_LLM_API_KEY` | required | The LLM API key. |
 | `CELLHARNESS_DECISION_API_KEY` | required | The decision model API key. |
-| `CELLHARNESS_CONTAINER_RUNTIME` | `apptainer` if installed, else `docker` | Which runtime runs the tools.
+| `CELLHARNESS_CONTAINER_RUNTIME` | `apptainer` if installed, else `docker` | Which runtime runs the tools: `apptainer` or `docker`. Set it only if both are installed and you want Docker. |
 
 Set the two API keys in your shell, and add the lines to `~/.bashrc` or `~/.zshrc` to keep them. If one endpoint serves both, the keys are the same.
 
@@ -44,29 +44,35 @@ export CELLHARNESS_LLM_API_KEY=<your LLM endpoint key>
 export CELLHARNESS_DECISION_API_KEY=<your decision model endpoint key>
 ```
 
-Then download the container images once as follows. [Images](https://hub.docker.com/r/tinywind1997/reference_mapping_tools_single_cells) come from my Docker Hub.
-
-```bash
-module load apptainer   # if Apptainer is provided as a module
-cellharness pull
-```
-
 ### Optional settings
 | Variable | Default | Purpose |
 |---|---|---|
-| `CELLHARNESS_IMAGE_DIR` | `~/.cache/cellharness` | Where Apptainer saves the images it pulls. |
-| `OPENAI_API_KEY` | not set | Needed only for `cellharness --trace`. |
+| `CELLHARNESS_IMAGE_DIR` | `~/.cache/cellharness` | Where Apptainer saves the images it pulls. Not used with Docker. |
+| `OPENAI_API_KEY` | not set | Needed only for `cellharness --trace` to enable session tracing via the [OpenAI Traces dashboard](https://platform.openai.com/traces). Without `--trace`, nothing is traced. |
 
 The model names, the clustering resolution, and the marker filters are set in `src/configs.py`; install with `pip install -e .` to change them.
 
-## Usage
+### Container images
+Sanity check that the runtime is installed and working:
 
 ```bash
-module load apptainer   # if Apptainer is provided as a module
-cellharness
+docker info          # if using Docker: fails if Docker is not running
+apptainer --version  # if using Apptainer
 ```
 
-Add `--trace` to send a trace of the session to the [OpenAI Traces dashboard](https://platform.openai.com/traces), using `OPENAI_API_KEY`; without it, nothing is traced.
+Then download the container images once. [Images](https://hub.docker.com/r/tinywind1997/reference_mapping_tools_single_cells) come from my Docker Hub.
+
+```bash
+cellharness pull
+```
+
+## Usage
+
+Start a session:
+
+```bash
+cellharness
+```
 
 Then describe the request on one line, for example:
 
